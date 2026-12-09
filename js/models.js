@@ -441,7 +441,7 @@ export function createCarModel(kind, color, isPlayer, cache, carWidth = 1.68) {
 export function createFacilityComplex(facility) {
   const group = new THREE.Group();
 
-  // 1. 路肩引き込み駐車場（舗装エプロン + 白線枠 + 手前からの減速アプローチレーン）
+  // 1. 路肩引き込み駐車場（舗装エプロン + 白線枠 + 減速アプローチレーン + 合流レーン）
   const apronMat = new THREE.MeshLambertMaterial({ color: 0x525a63 });
   const apron = new THREE.Mesh(new THREE.BoxGeometry(15, 0.08, 34), apronMat);
   apron.position.set(7.5, 0.01, 0);
@@ -451,6 +451,25 @@ export function createFacilityComplex(facility) {
   const approachLane = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.08, 45), apronMat);
   approachLane.position.set(2.75, 0.01, 39.5);
   group.add(approachLane);
+
+  // 先方(z = -17〜-58)への本線合流レーン
+  const exitLane = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.08, 41), apronMat);
+  exitLane.position.set(2.75, 0.01, -37.5);
+  group.add(exitLane);
+
+  // 建物前の自車停止マス（黄色い停車枠）
+  const parkX = facility.parkOffsetX || 4.8;
+  const bayMat = new THREE.MeshBasicMaterial({ color: 0xffd166 });
+  for (const bz of [-2.4, 2.4]) {
+    const bar = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.18), bayMat);
+    bar.rotation.x = -Math.PI / 2;
+    bar.position.set(parkX, 0.065, bz);
+    group.add(bar);
+  }
+  const frontStopBar = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 4.9), bayMat);
+  frontStopBar.rotation.x = -Math.PI / 2;
+  frontStopBar.position.set(parkX + 1.3, 0.065, 0);
+  group.add(frontStopBar);
 
   const lineMat = new THREE.MeshBasicMaterial({ color: 0xf1f5f9 });
   for (const lz of [-11, -5.5, 0, 5.5, 11]) {

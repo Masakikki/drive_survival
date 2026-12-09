@@ -75,11 +75,18 @@ export function evaluateTitleAndMessage(
 }
 
 /**
- * X（Twitter）シェア用のテキストを生成する
+ * X（Twitter）シェア用のテキストを生成する（過去作共通フォーマット）
  */
-export function buildShareText(title, distance, config = CONFIG) {
+export function buildShareText(title, distance, message = '', config = CONFIG) {
   const km = Number(distance || 0).toFixed(1);
-  return `${config.gameTitle}で『${title}』を獲得！走行${km}km ${config.shareHashtag}`;
+  return [
+    `🚗『${config.gameTitle}』`,
+    `距離：${km}km`,
+    `称号：${title}`,
+    '',
+    message,
+    `${config.shareHashtag} ${config.shareSubHashtag}`,
+  ].join('\n');
 }
 
 /**
@@ -90,12 +97,12 @@ export class DriveSurvivalGame {
     this.config = config;
     this.rng = rng;
     this._visibleFacilities = [];
-    this.reset();
+    this.reset('title');
   }
 
-  reset() {
+  reset(initialState = 'title') {
     this.distance = 0; // 表示用の走行距離 (km)
-    this.worldZ = 0; // 3D空間上の走行距離 (m)
+    this.worldZ = 0; // 3D空間上のカメラ基準進行距離 (m)
     this.playerLane = 0; // -1(左) / 0(中央) / 1(右)
     this.gauges = {
       toilet: 0,
@@ -103,7 +110,7 @@ export class DriveSurvivalGame {
       sleepy: 0,
       fuel: 0,
     };
-    this.state = 'driving'; // 'driving' | 'stopped' | 'gameover'
+    this.state = initialState; // 'title' | 'driving' | 'stopped' | 'gameover'
     this.stopPhase = null; // null | 'entering' | 'parked' | 'exiting'
     this.gameOverKey = null;
     this.stopTimer = 0;
@@ -120,14 +127,37 @@ export class DriveSurvivalGame {
     this.scheduledFacilities = [];
     this._visibleFacilities.length = 0;
 
+    const c = this.config;
     const firstWorldZ =
-      4.5 * this.config.scrollSpeed + this.config.facilityStopStartDist;
+      4.5 * c.scrollSpeed + c.facilityStopStartDist + c.playerCarZ;
     this._scheduleFacilityAt(firstWorldZ);
     this._fillFacilityQueue();
   }
 
+  /**
+   * タイトル画面またはリザルト画面から走行を開始する
+   */
+  start() {
+    this.reset('driving');
+  }
+
   setPlayerLane(lane) {
     this.playerLane = Math.max(-1, Math.min(1, Math.round(lane)));
+  }
+
+  get playerWorldZ() {
+    return this.worldZ + this.config.playerCarZ;
+  }
+
+  _facilityStopEndRel(fac) {
+    const halfZ = fac?.buildingHalfZ ?? 6;
+    return -Math.max(0, halfZ - this.config.carHalfLength);
+  }
+
+  getFacilityStopWindowSec(fac) {
+    if (!fac) return this.config.facilityWindowSec;
+    const span = this.config.facilityStopStartDist - this._facilityStopEndRel(fac);
+    return Math.max(0.1, span / this.config.scrollSpeed);
   }
 
   _randomIntervalSec() {
@@ -154,6 +184,7 @@ export class DriveSurvivalGame {
       ...template,
       worldZ,
       visited: false,
+      missed: false,
     });
   }
 
@@ -163,9 +194,21 @@ export class DriveSurvivalGame {
     while (true) {
       const last = this.scheduledFacilities[this.scheduledFacilities.length - 1];
       if (!last || last.worldZ >= horizon) break;
-      const windowSpan = c.facilityStopStartDist - c.facilityStopEndDist;
+      const windowSpan =
+        c.facilityStopStartDist - this._facilityStopEndRel(last);
       const gap = this._randomIntervalSec() * c.scrollSpeed;
       this._scheduleFacilityAt(last.worldZ + windowSpan + gap);
+    }
+  }
+
+  _markPassedFacilities() {
+    const pz = this.playerWorldZ;
+    for (let i = 0; i < this.scheduledFacilities.length; i++) {
+      const fac = this.scheduledFacilities[i];
+      if (fac.visited || fac.missed) continue;
+      if (fac.worldZ - pz < this._facilityStopEndRel(fac)) {
+        fac.missed = true;
+      }
     }
   }
 
@@ -186,11 +229,15 @@ export class DriveSurvivalGame {
   get facility() {
     if (this.state !== 'driving') return null;
     const c = this.config;
+    const pz = this.playerWorldZ;
     for (let i = 0; i < this.scheduledFacilities.length; i++) {
       const fac = this.scheduledFacilities[i];
-      if (fac.visited) continue;
-      const relZ = fac.worldZ - this.worldZ;
-      if (relZ <= c.facilityStopStartDist && relZ >= c.facilityStopEndDist) {
+      if (fac.visited || fac.missed) continue;
+      const relToPlayer = fac.worldZ - pz;
+      if (
+        relToPlayer <= c.facilityStopStartDist &&
+        relToPlayer >= this._facilityStopEndRel(fac)
+      ) {
         return fac;
       }
     }
@@ -204,11 +251,15 @@ export class DriveSurvivalGame {
   get approachingFacility() {
     if (this.state !== 'driving') return null;
     const c = this.config;
+    const pz = this.playerWorldZ;
     for (let i = 0; i < this.scheduledFacilities.length; i++) {
       const fac = this.scheduledFacilities[i];
-      if (fac.visited) continue;
-      const relZ = fac.worldZ - this.worldZ;
-      if (relZ > c.facilityStopStartDist && relZ <= c.facilitySpawnDist) {
+      if (fac.visited || fac.missed) continue;
+      const relToPlayer = fac.worldZ - pz;
+      if (
+        relToPlayer > c.facilityStopStartDist &&
+        relToPlayer <= c.facilitySpawnDist
+      ) {
         return fac;
       }
     }
@@ -218,17 +269,17 @@ export class DriveSurvivalGame {
   get facilityTimer() {
     const fac = this.facility;
     if (!fac) return 0;
-    const relZ = fac.worldZ - this.worldZ;
+    const relToPlayer = fac.worldZ - this.playerWorldZ;
     return Math.max(
       0,
-      (relZ - this.config.facilityStopEndDist) / this.config.scrollSpeed
+      (relToPlayer - this._facilityStopEndRel(fac)) / this.config.scrollSpeed
     );
   }
 
   get facilityDistance() {
     const fac = this.facility || this.approachingFacility;
     if (!fac) return null;
-    return Math.max(0, fac.worldZ - this.worldZ);
+    return Math.max(0, fac.worldZ - this.playerWorldZ);
   }
 
   get visibleFacilities() {
@@ -268,9 +319,10 @@ export class DriveSurvivalGame {
     this.stopTimer = this.config.stopDurationSec;
     this.exitTimer = 0;
     this._enterElapsed = 0;
-    this.stopTargetWorldZ = Math.max(
-      this.worldZ + this.config.playerCarZ + 3,
-      target.worldZ
+    const maxBuildingZ = target.worldZ + (target.buildingHalfZ ?? 6);
+    this.stopTargetWorldZ = Math.min(
+      maxBuildingZ,
+      Math.max(this.playerWorldZ + 2.5, target.worldZ)
     );
     return true;
   }
@@ -293,7 +345,7 @@ export class DriveSurvivalGame {
   }
 
   applyCollision() {
-    if (this.state === 'gameover') return;
+    if (this.state !== 'driving') return;
     this.collisionCount += 1;
     for (const key of Object.keys(this.gauges)) {
       this.gauges[key] = Math.min(
@@ -316,7 +368,7 @@ export class DriveSurvivalGame {
     return {
       title,
       message,
-      shareText: buildShareText(title, this.distance, this.config),
+      shareText: buildShareText(title, this.distance, message, this.config),
       distance: this.distance,
       collisionCount: this.collisionCount,
       stopCount: this.stopCount,
@@ -325,7 +377,7 @@ export class DriveSurvivalGame {
   }
 
   update(dt, deltaWorldZ = null) {
-    if (this.state === 'gameover') return;
+    if (this.state === 'title' || this.state === 'gameover') return;
 
     const dz =
       deltaWorldZ !== null
@@ -356,6 +408,7 @@ export class DriveSurvivalGame {
           this.completeFacilityExit();
         }
       }
+      this._markPassedFacilities();
       this._pruneOldFacilities();
       this._fillFacilityQueue();
       return;
@@ -378,6 +431,7 @@ export class DriveSurvivalGame {
       }
     }
 
+    this._markPassedFacilities();
     this._pruneOldFacilities();
     this._fillFacilityQueue();
   }

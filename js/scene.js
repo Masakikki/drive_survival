@@ -71,6 +71,12 @@ export class ThreeDriveScene {
     this._dummy = new THREE.Object3D();
     this._hiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
     this._tmpColor = new THREE.Color();
+    this._idleMotion = {
+      deltaWorldZ: 0,
+      collided: false,
+      impactKind: null,
+      blockedByTraffic: false,
+    };
 
     this.assets = createAssetCache();
 
@@ -477,6 +483,15 @@ export class ThreeDriveScene {
   }
 
   stepMotion(dt, game) {
+    if (game.state === 'title') {
+      this.speed = 0;
+      this.distance = 0;
+      this.playerLane = 0;
+      this._playerX = 0;
+      this.blockedByTraffic = false;
+      return this._idleMotion;
+    }
+
     const c = this.config;
     const driving = game.state === 'driving';
     let impactKind = this._pendingCollision;

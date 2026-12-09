@@ -47,8 +47,24 @@
       <div class="toast hidden" id="feedbackToast"></div>
       <div class="perf-badge hidden" id="perfBadge"></div>
 
-      <!-- 初期操作ヒント -->
-      <div class="tap-hint" id="tapHint">画面左右タップ または ◀ ▶ で車線変更</div>
+      <!-- 初期操作ヒント（ゲーム開始後に表示） -->
+      <div class="tap-hint hidden" id="tapHint">画面左右タップ または ◀ ▶ で車線変更</div>
+
+      <!-- タイトル画面ゲート -->
+      <div class="title-overlay" id="titleOverlay" role="dialog" aria-modal="true">
+        <div class="title-card-gate">
+          <div class="title-kicker">🚗 3D DRIVE SURVIVAL</div>
+          <h2 class="title-logo">がまんドライブ</h2>
+          <p class="title-desc">
+            4つの限界ゲージを管理して走り続けろ！<br />
+            右車線に寄って施設（SA/コンビニ/GS/PA）で回復
+          </p>
+          <div class="title-best hidden" id="titleBestBox">
+            BEST RECORD <strong id="titleBestDistance">0.0</strong> km
+          </div>
+          <button id="startBtn" type="button" class="start-btn">ゲームスタート</button>
+        </div>
+      </div>
 
       <!-- ゲームオーバー結果画面 -->
       <div class="gameover-overlay hidden" id="gameoverBox" role="dialog" aria-modal="true">

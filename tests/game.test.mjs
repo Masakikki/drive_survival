@@ -27,9 +27,24 @@ function test(name, fn) {
   print(`PASS: ${name}`);
 }
 
-test('initial state, gauge progression, and speed-proportional distance', () => {
+test('title state blocks progression until start() is called', () => {
   const game = new DriveSurvivalGame(CONFIG, () => 0.5);
-  assert(game.state === 'driving', 'starts in driving state');
+  assert(game.state === 'title', 'starts in title state');
+  game.update(2.0);
+  assert(game.distance === 0 && game.worldZ === 0, 'distance does not advance in title');
+  assert(game.gauges.toilet === 0 && game.gauges.fuel === 0, 'gauges stay 0 in title');
+  game.applyCollision();
+  assert(game.collisionCount === 0, 'collision ignored in title');
+  assert(game.tryStop() === false, 'tryStop ignored in title');
+
+  game.start();
+  assert(game.state === 'driving', 'start() transitions to driving');
+});
+
+test('driving state, gauge progression, and speed-proportional distance', () => {
+  const game = new DriveSurvivalGame(CONFIG, () => 0.5);
+  game.start();
+  assert(game.state === 'driving', 'in driving state');
   assert(game.playerLane === 0, 'starts in center lane');
   assert(game.distance === 0, 'starts at 0 distance');
   assert(game.stopCount === 0, 'stopCount starts at 0');
@@ -51,6 +66,7 @@ test('initial state, gauge progression, and speed-proportional distance', () => 
 test('gameover triggers when any gauge reaches 100', () => {
   for (const key of Object.keys(CONFIG.gaugeRates)) {
     const game = new DriveSurvivalGame(CONFIG, () => 0.25);
+    game.start();
     game.gauges[key] = 99.5;
     game.update(2.0);
     assert(game.state === 'gameover', `gameover triggers for ${key}`);
@@ -59,31 +75,48 @@ test('gameover triggers when any gauge reaches 100', () => {
   }
 });
 
-test('real-distance facility lifecycle: approach -> stoppable -> passed', () => {
+test('strict building-frontage facility cutoff prevents stopping after passing building', () => {
   const game = new DriveSurvivalGame(CONFIG, () => 0.5);
+  game.start();
   const first = game.scheduledFacilities[0];
   assert(first, 'first facility exists');
+  game.setPlayerLane(1);
 
-  const distBeforeWindow = first.worldZ - (CONFIG.facilityStopStartDist + 5);
-  game.update(0.1, distBeforeWindow);
+  // 入口レーン手前では接近中のみ・停車不可
+  const beforeEntryDz =
+    first.worldZ - (CONFIG.facilityStopStartDist + 5) - game.playerWorldZ;
+  game.update(0.1, beforeEntryDz);
   assert(game.approachingFacility?.id === first.id, 'facility is approaching');
   assert(game.facility === null, 'not yet stoppable');
-  assert(game.tryStop() === false, 'cannot stop before stoppable range');
+  assert(game.tryStop() === false, 'cannot stop before entrance lane');
 
+  // 入口レーン進入 (relToPlayer <= facilityStopStartDist)
   game.update(0.1, 10);
-  assert(game.facility?.id === first.id, 'facility enters range');
+  assert(game.facility?.id === first.id, 'facility enters stoppable range');
   assert(game.facilityTimer > 0, 'facilityTimer positive while in range');
 
-  const spanRemaining =
-    first.worldZ - game.worldZ - CONFIG.facilityStopEndDist + 5;
-  game.update(0.1, spanRemaining);
-  assert(game.facility === null, 'facility no longer stoppable after passing');
+  // 建物ちょうど真横 (relToPlayer === 0) でもまだ停車可能
+  const toCenterDz = first.worldZ - game.playerWorldZ;
+  game.update(0.1, toCenterDz);
+  assert(game.facility?.id === first.id, 'stoppable right beside building');
+
+  // 建物を通り過ぎた直後 (relToPlayer < -(buildingHalfZ - carHalfLength)) は即見送り＆停車不可
+  const stopEndRel = -Math.max(0, first.buildingHalfZ - CONFIG.carHalfLength);
+  const pastBuildingDz = first.worldZ - game.playerWorldZ - stopEndRel + 0.1;
+  game.update(0.1, pastBuildingDz);
+  assert(first.missed === true, 'facility marked missed immediately after passing building');
+  assert(game.facility === null, 'facility immediately null after passing building');
+  assert(game.canStop === false, 'canStop immediately false');
+  assert(game.tryStop() === false, 'tryStop rejected immediately after passing building');
 });
 
 test('right-lane-only facility entry rejects left/center lanes and allows right lane', () => {
   const game = new DriveSurvivalGame(CONFIG, () => 0.5);
+  game.start();
   const first = game.scheduledFacilities[0];
-  game.update(0.1, first.worldZ - CONFIG.facilityStopStartDist + 10);
+  const toEntranceDz =
+    first.worldZ - (CONFIG.facilityStopStartDist - 10) - game.playerWorldZ;
+  game.update(0.1, toEntranceDz);
   assert(game.facility !== null, 'facility beside player');
 
   game.setPlayerLane(-1);
@@ -105,8 +138,11 @@ test('right-lane-only facility entry rejects left/center lanes and allows right 
 
 test('3-phase facility stop: entering -> parked -> exiting -> driving and prevents double-stop', () => {
   const game = new DriveSurvivalGame(CONFIG, () => 0.0);
+  game.start();
   const first = game.scheduledFacilities[0];
-  game.update(0.1, first.worldZ - CONFIG.facilityStopStartDist + 10);
+  const toEntranceDz =
+    first.worldZ - (CONFIG.facilityStopStartDist - 10) - game.playerWorldZ;
+  game.update(0.1, toEntranceDz);
   game.setPlayerLane(1);
 
   game.gauges = { toilet: 85, hunger: 80, sleepy: 75, fuel: 90 };
@@ -119,6 +155,10 @@ test('3-phase facility stop: entering -> parked -> exiting -> driving and preven
   assert(game.state === 'stopped', 'enters stopped state');
   assert(game.stopPhase === 'entering', 'starts in entering phase');
   assert(game.stopTargetWorldZ >= first.worldZ, 'stopTargetWorldZ targets building front');
+  assert(
+    game.stopTargetWorldZ <= first.worldZ + first.buildingHalfZ,
+    'stopTargetWorldZ stays within building front'
+  );
   assert(game.tryStop() === false, 'cannot double-stop');
   for (const k of Object.keys(game.gauges)) {
     assertClose(game.gauges[k], expected[k], 1e-6, `recovered ${k}`);
@@ -145,6 +185,7 @@ test('3-phase facility stop: entering -> parked -> exiting -> driving and preven
 
 test('applyCollision adds penalty, clamps at 100, and triggers gameover', () => {
   const game = new DriveSurvivalGame(CONFIG, () => 0.5);
+  game.start();
   game.gauges = { toilet: 10, hunger: 20, sleepy: 30, fuel: 96 };
   game.applyCollision();
   assertClose(
@@ -158,8 +199,9 @@ test('applyCollision adds penalty, clamps at 100, and triggers gameover', () => 
   assert(game.gameOverKey === 'fuel', 'gameOverKey set to fuel');
 });
 
-test('never schedules identical facility types consecutively and reset restores clean state', () => {
+test('never schedules identical facility types consecutively and reset/start restore clean state', () => {
   const game = new DriveSurvivalGame(CONFIG, () => Math.random());
+  game.start();
   for (let i = 0; i < 15; i++) {
     game.update(1.0, CONFIG.scrollSpeed * 1.0);
   }
@@ -175,7 +217,7 @@ test('never schedules identical facility types consecutively and reset restores 
   game.setPlayerLane(1);
   game.collisionCount = 3;
   game.stopCount = 5;
-  game.reset();
+  game.start();
   assert(game.distance === 0 && game.worldZ === 0, 'distance & worldZ reset');
   assert(
     game.state === 'driving' &&
@@ -254,7 +296,6 @@ test('title system Priority 2 (early limit < 10km) and 10km boundary', () => {
     assert(res.message === message, `early message for ${key}`);
   }
 
-  // ちょうど10.0kmでは序盤ゲージ別にならない
   const atTen = evaluateTitleAndMessage({
     distance: 10.0,
     collisionCount: 1,
@@ -264,7 +305,7 @@ test('title system Priority 2 (early limit < 10km) and 10km boundary', () => {
   assert(atTen.title === '見習いドライバー', '10km falls through to distance tier');
 });
 
-test('title system Priority 3 (distance tiers) and X share text', () => {
+test('title system Priority 3 (distance tiers) and multi-line X share format', () => {
   const tiers = [
     [300, '伝説のロングドライバー', '300.0km制覇、伝説のロングドライバーとなりました！'],
     [200, '鉄人ドライバー', '200.0km爆走。もはや鉄人です！'],
@@ -285,20 +326,26 @@ test('title system Priority 3 (distance tiers) and X share text', () => {
   }
 
   const game = new DriveSurvivalGame(CONFIG, () => 0.5);
+  game.start();
   game.distance = 82.34;
   game.collisionCount = 1;
   game.stopCount = 2;
   game.gameOverKey = 'fuel';
   const summary = game.getResultSummary();
   assert(summary.title === '週末ドライバー', 'getResultSummary returns title');
+  const expectedShare = [
+    '🚗『がまんドライブ』',
+    '距離：82.3km',
+    '称号：週末ドライバー',
+    '',
+    '82.3km走破しました！',
+    '#がまんドライブ #ブラウザゲーム',
+  ].join('\n');
+  assert(summary.shareText === expectedShare, 'shareText matches exact multi-line format');
   assert(
-    summary.shareText === 'がまんドライブで『週末ドライバー』を獲得！走行82.3km #がまんドライブ',
-    'shareText exact format'
-  );
-  assert(
-    buildShareText('無傷ドライバー', 105.0) ===
-      'がまんドライブで『無傷ドライバー』を獲得！走行105.0km #がまんドライブ',
-    'buildShareText helper'
+    buildShareText('無傷ドライバー', 105.0, '105.0km走破、傷ひとつなし！') ===
+      '🚗『がまんドライブ』\n距離：105.0km\n称号：無傷ドライバー\n\n105.0km走破、傷ひとつなし！\n#がまんドライブ #ブラウザゲーム',
+    'buildShareText helper matches exact format'
   );
 });
 

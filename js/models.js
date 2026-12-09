@@ -565,9 +565,9 @@ export function createFacilityComplex(facility, cache) {
   const poleCol = 0x2d3748;
 
   const parts = [
-    // 駐車エプロン + 進入・合流レーン
+    // 駐車エプロン + 進入(z=+17..+72)・合流(z=-17..-58)レーン
     { geo: new THREE.BoxGeometry(15, 0.08, 34), x: 7.5, y: 0.01, color: apronCol },
-    { geo: new THREE.BoxGeometry(5.5, 0.08, 45), x: 2.75, y: 0.01, z: 39.5, color: apronCol },
+    { geo: new THREE.BoxGeometry(5.5, 0.08, 55), x: 2.75, y: 0.01, z: 44.5, color: apronCol },
     { geo: new THREE.BoxGeometry(5.5, 0.08, 41), x: 2.75, y: 0.01, z: -37.5, color: apronCol },
     // 停止枠（黄色）
     { geo: new THREE.PlaneGeometry(2.6, 0.18), x: parkX, y: 0.065, z: -2.4, rx: -Math.PI / 2, color: bayYellow },

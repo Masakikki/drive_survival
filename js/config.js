@@ -8,6 +8,7 @@ export const CONFIG = {
   // --- タイトル・SNSシェア設定 ---
   gameTitle: 'がまんドライブ',
   shareHashtag: '#がまんドライブ',
+  shareSubHashtag: '#ブラウザゲーム',
 
   // --- ゲージ・サバイバルバランス ---
   speedKmPerSec: 2.0,
@@ -42,16 +43,17 @@ export const CONFIG = {
   // --- 施設出現・停車システム（実距離ベース + 4〜8秒間隔準拠） ---
   facilityIntervalMin: 4, // 秒（scrollSpeed換算で120m）
   facilityIntervalMax: 8, // 秒（scrollSpeed換算で240m）
-  facilityWindowSec: 3.73, // 停車可能ウィンドウの基準時間（112m / 30m/s）
+  facilityWindowSec: 2.6, // 停車可能ウィンドウの基準時間
   stopDurationSec: 3,
   facilityEnterFallbackSec: 1.0, // シーン無しテスト用フォールバック進入時間
   facilityExitSec: 0.9, // 建物前から右車線への合流所要時間
 
-  // 実距離判定（建物前・横にいる間だけ停車可能）
+  // 実距離判定（入口レーン開始〜建物先端を通り過ぎるまでのみ停車可能）
+  carHalfLength: 2.0,
   facilitySpawnDist: 250,
   facilityAdvanceSignOffset: 110, // 施設の何m手前に予告看板を置くか
-  facilityStopStartDist: 88, // 建物の手前・アプローチレーン入口から停車可能
-  facilityStopEndDist: -24, // 建物を過ぎると停車不可
+  facilityStopStartDist: 72, // 進入レーン入口 (z = +72) から停車可能
+  facilityStopEndDist: -6, // 各施設の buildingHalfZ に基づくフォールバック値
   facilityCullDist: -75,
 
   facilities: [
@@ -63,6 +65,7 @@ export const CONFIG = {
       color: '#2e7d4f',
       accentColor: '#ffd166',
       parkOffsetX: 4.8,
+      buildingHalfZ: 10,
     },
     {
       type: 'conv',
@@ -72,6 +75,7 @@ export const CONFIG = {
       color: '#1f7a8c',
       accentColor: '#ff7b39',
       parkOffsetX: 4.8,
+      buildingHalfZ: 6.5,
     },
     {
       type: 'gas',
@@ -81,6 +85,7 @@ export const CONFIG = {
       color: '#c83e3b',
       accentColor: '#ffe066',
       parkOffsetX: 5.5,
+      buildingHalfZ: 8,
     },
     {
       type: 'pa',
@@ -90,6 +95,7 @@ export const CONFIG = {
       color: '#3461a8',
       accentColor: '#9be0ff',
       parkOffsetX: 4.8,
+      buildingHalfZ: 6,
     },
   ],
 
@@ -157,8 +163,8 @@ export const CONFIG = {
   roadsideSpacing: 18,
   bgBuildingCount: 20,
   bgBuildingSpacing: 19,
-  bgFacilityClearance: 76, // 施設周囲はこの距離だけ右側の背景建物を非表示にする
-  roadsideFacilityClearance: 68, // 施設周囲はこの距離だけ右側の木/街灯を非表示にする
+  bgFacilityClearance: 82, // 施設周囲はこの距離だけ右側の背景建物を非表示にする
+  roadsideFacilityClearance: 76, // 施設周囲はこの距離だけ右側の木/街灯を非表示にする
 
   storageBestKey: 'drive_survival_best_km_v1',
 };

@@ -22,15 +22,17 @@ export const CONFIG = {
   // --- 施設出現・停車システム（実距離ベース + 4〜8秒間隔準拠） ---
   facilityIntervalMin: 4, // 秒（scrollSpeed換算で120m）
   facilityIntervalMax: 8, // 秒（scrollSpeed換算で240m）
-  facilityWindowSec: 5, // 停車可能ウィンドウの基準時間（150m / 30m/s = 5.0s）
+  facilityWindowSec: 3.73, // 停車可能ウィンドウの基準時間（112m / 30m/s）
   stopDurationSec: 3,
+  facilityEnterFallbackSec: 1.0, // シーン無しテスト用フォールバック進入時間
+  facilityExitSec: 0.9, // 建物前から右車線への合流所要時間
 
-  // 実距離判定（プレイヤーは rel = playerCarZ 付近に存在）
+  // 実距離判定（建物前・横にいる間だけ停車可能）
   facilitySpawnDist: 360,
   facilityAdvanceSignOffset: 115, // 施設の何m手前に予告看板を置くか
-  facilityStopStartDist: 125, // この距離以内に入ると停車可能
-  facilityStopEndDist: -25, // この距離を過ぎると停車不可
-  facilityCullDist: -65,
+  facilityStopStartDist: 88, // 建物の手前・アプローチレーン入口から停車可能
+  facilityStopEndDist: -24, // 建物を過ぎると停車不可
+  facilityCullDist: -75,
 
   facilities: [
     {
@@ -41,6 +43,7 @@ export const CONFIG = {
       color: '#2e7d4f',
       accentColor: '#ffd166',
       badgeBg: 'rgba(46, 125, 79, 0.92)',
+      parkOffsetX: 4.8,
     },
     {
       type: 'conv',
@@ -50,6 +53,7 @@ export const CONFIG = {
       color: '#1f7a8c',
       accentColor: '#ff7b39',
       badgeBg: 'rgba(31, 122, 140, 0.92)',
+      parkOffsetX: 4.8,
     },
     {
       type: 'gas',
@@ -59,6 +63,7 @@ export const CONFIG = {
       color: '#c83e3b',
       accentColor: '#ffe066',
       badgeBg: 'rgba(200, 62, 59, 0.92)',
+      parkOffsetX: 5.5,
     },
     {
       type: 'pa',
@@ -68,6 +73,7 @@ export const CONFIG = {
       color: '#3461a8',
       accentColor: '#9be0ff',
       badgeBg: 'rgba(52, 97, 168, 0.92)',
+      parkOffsetX: 4.8,
     },
   ],
 
@@ -101,8 +107,7 @@ export const CONFIG = {
 
   scrollSpeed: 30, // 自車の進行速度（m/秒）
   trafficSpeed: 12, // 他車の進行速度（m/秒）
-  steerSpeed: 2.6, // 長押し時の左右移動（車線/秒）
-  laneClamp: 1.1, // 走行時の車線端限界
+  laneStepRepeatSec: 0.24, // 長押し時の連続車線変更間隔（秒）
 
   curveAmp: 7.0, // カーブ振幅
   curveFreq: 0.006, // カーブ周波数
@@ -113,8 +118,12 @@ export const CONFIG = {
   trafficColors: [0x5c9ad2, 0xd9b85f, 0x7bc47f, 0xd86c9a, 0xa8b4be, 0xe8edf2],
 
   playerCarZ: 2.0, // 自車のワールド前方基準（scene内では z = -2.0）
-  collisionZRange: 3.4, // 衝突判定の前後幅
+  minCarGap: 4.25, // 追突時に保つ最小車間距離（m）
+  sideCollisionBackRange: 3.6, // 横接触判定の後方余裕（m）
+  collisionZRange: 3.8, // 衝突判定の前後幅
   collisionLaneRange: 0.58, // 衝突判定の横幅（車線単位）
+  impactShakeDuration: 0.55,
+  impactShakeAmp: 0.55,
 
   cameraHeight: 3.5,
   cameraBack: 7.8,
@@ -126,8 +135,8 @@ export const CONFIG = {
   roadsideSpacing: 19,
   bgBuildingCount: 28,
   bgBuildingSpacing: 22,
-  bgFacilityClearance: 68, // 施設周囲はこの距離だけ右側の背景建物を非表示にする
-  roadsideFacilityClearance: 38, // 施設周囲はこの距離だけ右側の木/街灯を非表示にする
+  bgFacilityClearance: 76, // 施設周囲はこの距離だけ右側の背景建物を非表示にする
+  roadsideFacilityClearance: 68, // 施設周囲はこの距離だけ右側の木/街灯を非表示にする
 
   storageBestKey: 'drive_survival_best_km_v1',
 };

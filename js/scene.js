@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CONFIG, curveOffsetAt, curveHeadingAt } from './config.js';
+import { CONFIG, curveOffsetAt, curveSlopeAt, curveHeadingAt } from './config.js';
 import {
   createRoadTexture,
   createGrassTexture,
@@ -12,10 +12,11 @@ import {
 } from './models.js';
 
 /**
- * Three.js 3Dシーン（単一連続リボン道路 + 共通カーブ関数 + 3D施設・背景建物）
+ * Three.js 3Dシーン（単一連続リボン道路 + 厳密車線中央追従 + 物理追突 + 建物前停車）
  *
- * 道路・他車・施設建物・予告看板・背景建物・路側物がすべて curveOffsetAt(worldZ) に従い、
- * 道路を1枚の BufferGeometry リボンに統合したことで継ぎ目のチラつきやカクつきを解消している。
+ * 1. roadCenterAtRel(rel) で描画済みリボン頂点の実中心を線形補間し、自車・他車を車線中央へ厳密配置。
+ * 2. 他車とは車体サイズ分の車間を保ち、追突時は他車速度まで減速して背後に追随（車線変更で追い抜き可）。
+ * 3. 施設停車時は建物の前（右路肩駐車マス）まで進入→停車休憩→合流レーンから本線復帰する。
  */
 export class ThreeDriveScene {
   constructor(container, config = CONFIG) {
@@ -23,10 +24,15 @@ export class ThreeDriveScene {
     this.config = config;
 
     const width = Math.max(320, container.clientWidth || 360);
-    const height = Math.max(320, container.clientHeight || 420);
+    const height = Math.max(240, container.clientHeight || 420);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, config.maxPixelRatio));
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(
+      Math.min(window.devicePixelRatio || 1, config.maxPixelRatio)
+    );
     this.renderer.setSize(width, height, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -37,10 +43,14 @@ export class ThreeDriveScene {
     this.scene.background = new THREE.Color(0x9ec8e8);
     this.scene.fog = new THREE.Fog(0x9ec8e8, 85, 390);
 
-    this.camera = new THREE.PerspectiveCamera(config.cameraFov, width / height, 0.2, 800);
+    this.camera = new THREE.PerspectiveCamera(
+      config.cameraFov,
+      width / height,
+      0.2,
+      800
+    );
     this.camera.position.set(0, config.cameraHeight, config.cameraBack);
 
-    // ライティング
     const hemi = new THREE.HemisphereLight(0xf6fbff, 0x4c6b48, 1.05);
     this.scene.add(hemi);
 
@@ -57,7 +67,13 @@ export class ThreeDriveScene {
     this._buildFacilities();
     this._buildTrafficPool();
 
-    this.playerCar = createCarModel('player', 0xef476f, true, this.assets, config.carWidth);
+    this.playerCar = createCarModel(
+      'player',
+      0xef476f,
+      true,
+      this.assets,
+      config.carWidth
+    );
     this.scene.add(this.playerCar);
 
     this.reset();
@@ -65,12 +81,17 @@ export class ThreeDriveScene {
 
   reset() {
     this.distance = 0;
-    this.speed = this.config.scrollSpeed * 0.4; // 発進直後から自然なテンポで加速
-    this.playerLane = 0;
+    this.speed = this.config.scrollSpeed * 0.4;
+    this.playerLane = 0; // -1 | 0 | 1 の離散車線
     this._playerX = 0;
     this._prevPlayerX = 0;
     this.steerDir = 0;
+    this._steerHoldTimer = 0;
     this.shake = 0;
+    this._impactPitch = 0;
+    this._impactRoll = 0;
+    this._pendingCollision = null;
+    this.blockedByTraffic = false;
     this.nextTrafficIn = 1.1;
 
     for (const slot of this.trafficPool) {
@@ -79,7 +100,7 @@ export class ThreeDriveScene {
       slot.mesh.visible = false;
     }
 
-    // 開始直後の画面が寂しくならないよう遠方に2台先行車を配置
+    // 初期配置（他車が左右レーンに1台ずつ遠方から現れる）
     this._spawnTrafficAt(155, -1);
     this._spawnTrafficAt(265, 1);
   }
@@ -88,11 +109,50 @@ export class ThreeDriveScene {
     if (!width || !height) return;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
-    this.renderer.setSize(width, height, false);
+    this.renderer.setSize(Math.floor(width), Math.floor(height), false);
   }
 
-  steerBy(dir) {
-    this.playerLane = Math.max(-1, Math.min(1, Math.round(this.playerLane) + dir));
+  /**
+   * 離散3車線 (-1, 0, +1) への車線変更。横にいる他車とは重ならず弾かれる。
+   */
+  steerBy(dir, gameState = 'driving') {
+    if (!dir || gameState !== 'driving') return false;
+    const nextLane = Math.max(-1, Math.min(1, this.playerLane + Math.sign(dir)));
+    if (nextLane === this.playerLane) return false;
+
+    const c = this.config;
+    const playerWorldZ = this.distance + c.playerCarZ;
+
+    // 隣接車線の真横に他車がいる場合は横接触として車線変更をブロックする
+    for (const car of this.trafficPool) {
+      if (!car.active) continue;
+      if (car.lane !== nextLane) continue;
+      const dz = car.worldZ - playerWorldZ;
+      if (dz > -c.sideCollisionBackRange && dz < c.minCarGap - 0.15) {
+        this._impactRoll = Math.sign(dir) * 0.13;
+        this.shake = c.impactShakeDuration;
+        this.speed = Math.max(c.trafficSpeed * 0.72, this.speed * 0.78);
+        if (!car.hit) {
+          car.hit = true;
+          this._pendingCollision = 'sideswipe';
+        }
+        return false;
+      }
+    }
+
+    this.playerLane = nextLane;
+    return true;
+  }
+
+  setHoldSteer(dir, gameState = 'driving') {
+    if (dir === this.steerDir) return;
+    this.steerDir = dir;
+    if (dir !== 0) {
+      this.steerBy(dir, gameState);
+      this._steerHoldTimer = this.config.laneStepRepeatSec;
+    } else {
+      this._steerHoldTimer = 0;
+    }
   }
 
   _buildEnvironment() {
@@ -107,7 +167,6 @@ export class ThreeDriveScene {
     ground.position.set(0, -0.06, -240);
     this.scene.add(ground);
 
-    // 遠景の山並み（霧になじむシルエット）
     const mountainMat = new THREE.MeshLambertMaterial({ color: 0x678aa6 });
     const peaks = [
       [-140, -350, 75],
@@ -118,13 +177,19 @@ export class ThreeDriveScene {
       [230, -320, 60],
     ];
     for (const [mx, mz, ms] of peaks) {
-      const m = new THREE.Mesh(new THREE.ConeGeometry(ms, ms * 0.85, 6), mountainMat);
+      const m = new THREE.Mesh(
+        new THREE.ConeGeometry(ms, ms * 0.85, 6),
+        mountainMat
+      );
       m.position.set(mx, ms * 0.36, mz);
       this.scene.add(m);
     }
 
-    // 遠景の雲
-    const cloudMat = new THREE.MeshBasicMaterial({ color: 0xf7fbff, transparent: true, opacity: 0.82 });
+    const cloudMat = new THREE.MeshBasicMaterial({
+      color: 0xf7fbff,
+      transparent: true,
+      opacity: 0.82,
+    });
     for (const [cx, cy, cz, sx] of [
       [-85, 58, -280, 26],
       [30, 68, -320, 34],
@@ -137,9 +202,6 @@ export class ThreeDriveScene {
     }
   }
 
-  /**
-   * 連続1枚リボン BufferGeometry の道路（420メッシュ → 1メッシュに統合）
-   */
   _buildRoadRibbon() {
     const c = this.config;
     const slices = c.roadRibbonSlices;
@@ -152,11 +214,11 @@ export class ThreeDriveScene {
     const indices = [];
 
     this._ribbonRelZ = new Float32Array(slices + 1);
+    this._ribbonCenterX = new Float32Array(slices + 1);
     const span = c.roadFarZ - c.roadNearZ;
 
     for (let i = 0; i <= slices; i++) {
       const t = i / slices;
-      // 手前ほど分割を細かくし、手前カーブを滑らかに描く
       const rel = c.roadNearZ + span * Math.pow(t, 1.35);
       this._ribbonRelZ[i] = rel;
 
@@ -167,7 +229,6 @@ export class ThreeDriveScene {
       uvs[(baseV + 1) * 2] = 1;
       uvs[(baseV + 1) * 2 + 1] = v;
 
-      // X初期値も設定し、法線は真上 (0, 1, 0) を明示する
       positions[baseV * 3] = -ribbonHalfW;
       positions[baseV * 3 + 1] = 0;
       positions[baseV * 3 + 2] = -rel;
@@ -202,6 +263,30 @@ export class ThreeDriveScene {
     this.scene.add(this.roadMesh);
   }
 
+  /**
+   * 描画済み道路リボンの頂点列から、前方距離 rel における道路中心 X を線形補間で求める。
+   * 道路メッシュと自車・他車の車線位置をサブミリ単位で一致させる。
+   */
+  roadCenterAtRel(rel) {
+    const rels = this._ribbonRelZ;
+    const centers = this._ribbonCenterX;
+    const lastIdx = rels.length - 1;
+    if (rel <= rels[0] || rel >= rels[lastIdx]) {
+      return curveOffsetAt(this.distance + rel, this.config);
+    }
+
+    let lo = 0;
+    let hi = lastIdx;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (rels[mid] <= rel) lo = mid;
+      else hi = mid;
+    }
+    const span = rels[hi] - rels[lo];
+    const t = span > 1e-6 ? (rel - rels[lo]) / span : 0;
+    return centers[lo] + (centers[hi] - centers[lo]) * t;
+  }
+
   _buildRoadsidePool() {
     const c = this.config;
     this.roadside = [];
@@ -210,7 +295,7 @@ export class ThreeDriveScene {
       const kind = i % 4 === 2 ? 'pole' : i % 2 === 0 ? 'pine' : 'broad';
       const mesh = createRoadsideProp(kind, this.assets);
       if (side === -1 && kind === 'pole') {
-        mesh.rotation.y = Math.PI; // 左側街灯のアームを道路内側へ
+        mesh.rotation.y = Math.PI;
       }
       this.scene.add(mesh);
       this.roadside.push({
@@ -263,7 +348,13 @@ export class ThreeDriveScene {
     for (let i = 0; i < 14; i++) {
       const kind = kinds[i % kinds.length];
       const color = colors[i % colors.length];
-      const mesh = createCarModel(kind, color, false, this.assets, this.config.carWidth);
+      const mesh = createCarModel(
+        kind,
+        color,
+        false,
+        this.assets,
+        this.config.carWidth
+      );
       mesh.visible = false;
       this.scene.add(mesh);
       this.trafficPool.push({
@@ -284,10 +375,9 @@ export class ThreeDriveScene {
         ? forcedLane
         : [-1, 0, 1][Math.floor(Math.random() * 3)];
 
-    // 他車同士が近接しすぎて3車線封鎖にならないようチェック
     for (const other of this.trafficPool) {
       if (!other.active) continue;
-      if (Math.abs(other.worldZ - worldZ) < 16 && other.lane === lane) {
+      if (Math.abs(other.worldZ - worldZ) < 18 && other.lane === lane) {
         return;
       }
     }
@@ -299,46 +389,184 @@ export class ThreeDriveScene {
     slot.mesh.visible = true;
   }
 
-  /**
-   * 車両の前進量だけ先に計算して返す（Gameロジックの worldZ と完全一致させる）
-   */
-  stepMotion(dt, driving) {
+  _facilityParkLaneX(facility) {
     const c = this.config;
-    const targetSpeed = driving ? c.scrollSpeed : 0;
-    const accelRate = driving ? 34 : 95;
-    const diff = targetSpeed - this.speed;
-    this.speed += Math.sign(diff) * Math.min(Math.abs(diff), accelRate * dt);
-    const dz = this.speed > 0.05 ? this.speed * dt : 0;
-    this.distance += dz;
-    return dz;
+    const roadHalf = (c.laneWidth * 3) / 2 + c.roadShoulderWidth;
+    const parkOffset = facility?.parkOffsetX ?? 4.8;
+    return (roadHalf + parkOffset) / c.laneWidth;
   }
 
   /**
-   * シーン更新＆描画。衝突発生時 true を返す。
+   * 物理・移動・衝突を1ステップ進める。Gameロジックの worldZ と同期させるため deltaWorldZ を返す。
+   */
+  stepMotion(dt, game) {
+    const c = this.config;
+    const driving = game.state === 'driving';
+    let impactKind = this._pendingCollision;
+    this._pendingCollision = null;
+
+    // 1. 長押し時の離散車線変更リピート
+    if (driving && this.steerDir !== 0) {
+      this._steerHoldTimer -= dt;
+      if (this._steerHoldTimer <= 0) {
+        this.steerBy(this.steerDir, game.state);
+        this._steerHoldTimer = c.laneStepRepeatSec;
+      }
+    }
+
+    // 2. 他車の出現・前進（停車中も通常走行）
+    if (driving && this.speed > 8) {
+      this.nextTrafficIn -= dt;
+      if (this.nextTrafficIn <= 0) {
+        this._spawnTrafficAt(this.distance + c.trafficSpawnDist);
+        this.nextTrafficIn =
+          c.trafficIntervalMin +
+          Math.random() * (c.trafficIntervalMax - c.trafficIntervalMin);
+      }
+    }
+
+    for (const car of this.trafficPool) {
+      if (!car.active) continue;
+      car.worldZ += c.trafficSpeed * dt;
+      const rel = car.worldZ - this.distance;
+      if (rel < -22) {
+        car.active = false;
+        car.mesh.visible = false;
+      }
+    }
+
+    // 3. 自車の前進と物理追突／3フェーズ施設停車
+    let dz = 0;
+    this.blockedByTraffic = false;
+
+    if (driving) {
+      const accelRate = 34;
+      this.speed = Math.min(c.scrollSpeed, this.speed + accelRate * dt);
+      let proposedDz = Math.max(0, this.speed * dt);
+      const currentPlayerZ = this.distance + c.playerCarZ;
+
+      // 同じ車線の前方にいる一番近い他車を探す（すり抜け防止）
+      let nearestAhead = null;
+      let nearestGap = Infinity;
+      for (const car of this.trafficPool) {
+        if (!car.active) continue;
+        if (Math.abs(car.lane - this._playerX) >= c.collisionLaneRange) continue;
+        const gap = car.worldZ - currentPlayerZ;
+        if (gap > 0.2 && gap < nearestGap) {
+          nearestGap = gap;
+          nearestAhead = car;
+        }
+      }
+
+      if (nearestAhead) {
+        const nextGap = nearestGap - proposedDz;
+        if (nextGap <= c.minCarGap) {
+          // 車体を重ねず最小車間距離で止める
+          proposedDz = Math.max(0, nearestGap - c.minCarGap);
+          this.blockedByTraffic = true;
+          if (!nearestAhead.hit) {
+            nearestAhead.hit = true;
+            this.speed = c.trafficSpeed * 0.82;
+            this.shake = c.impactShakeDuration;
+            this._impactPitch = 0.085;
+            impactKind = 'rear';
+          } else {
+            this.speed = Math.min(this.speed, c.trafficSpeed);
+          }
+        }
+      }
+
+      dz = proposedDz;
+      this.distance += dz;
+    } else if (game.state === 'stopped') {
+      const parkLaneX = this._facilityParkLaneX(game.stoppedFacility);
+
+      if (game.stopPhase === 'entering') {
+        const targetWorldZ =
+          game.stopTargetWorldZ ?? this.distance + c.playerCarZ;
+        const currentPlayerZ = this.distance + c.playerCarZ;
+        const remZ = Math.max(0, targetWorldZ - currentPlayerZ);
+        // 建物前までの残距離に合わせて滑らかに減速しつつ前進
+        const desiredSpeed = Math.min(c.scrollSpeed, Math.max(7.5, remZ * 1.45));
+        this.speed += Math.sign(desiredSpeed - this.speed) * Math.min(Math.abs(desiredSpeed - this.speed), 55 * dt);
+        dz = Math.min(remZ, Math.max(0, this.speed * dt));
+        this.distance += dz;
+
+        if (remZ < 0.9 && Math.abs(this._playerX - parkLaneX) < 0.22) {
+          this.speed = 0;
+          game.completeFacilityEntry();
+        }
+      } else if (game.stopPhase === 'parked') {
+        this.speed = 0;
+        dz = 0;
+      } else if (game.stopPhase === 'exiting') {
+        const targetSpeed = c.scrollSpeed * 0.85;
+        this.speed = Math.min(targetSpeed, this.speed + 28 * dt);
+        dz = this.speed * dt;
+        this.distance += dz;
+      }
+    } else {
+      // gameover: 急減速して停止
+      this.speed = Math.max(0, this.speed - 75 * dt);
+      dz = this.speed * dt;
+      this.distance += dz;
+    }
+
+    // 4. 自車の横移動補間（車線中央 or 施設建物前）
+    let targetLaneX = this.playerLane;
+    let latRate = 10.5;
+    if (game.state === 'stopped') {
+      if (game.stopPhase === 'entering' || game.stopPhase === 'parked') {
+        targetLaneX = this._facilityParkLaneX(game.stoppedFacility);
+        latRate = 5.6;
+      } else if (game.stopPhase === 'exiting') {
+        this.playerLane = 1;
+        targetLaneX = 1;
+        latRate = 5.2;
+      }
+    }
+
+    this._prevPlayerX = this._playerX;
+    this._playerX += (targetLaneX - this._playerX) * Math.min(1, dt * latRate);
+    if (Math.abs(targetLaneX - this._playerX) < 0.004) {
+      this._playerX = targetLaneX;
+    }
+
+    return {
+      deltaWorldZ: dz,
+      collided: Boolean(impactKind),
+      impactKind,
+      blockedByTraffic: this.blockedByTraffic,
+    };
+  }
+
+  /**
+   * 3Dシーンを更新して描画する。
    */
   renderFrame(dt, game) {
     const c = this.config;
     const d = this.distance;
     const driving = game.state === 'driving';
-    const ribbonHalfW = (c.laneWidth * 3) / 2 + c.roadShoulderWidth;
     const roadHalf = (c.laneWidth * 3) / 2 + c.roadShoulderWidth;
 
-    // 1. 連続リボン道路の X 座標更新 & テクスチャスクロール
+    // 1. 連続リボン道路の頂点 X を先に更新（他要素はすべてこの実頂点中心を基準にする）
     const posAttr = this.roadMesh.geometry.attributes.position;
     const arr = posAttr.array;
     const rels = this._ribbonRelZ;
+    const centers = this._ribbonCenterX;
     for (let i = 0; i < rels.length; i++) {
       const cx = curveOffsetAt(d + rels[i], c);
+      centers[i] = cx;
       const base = i * 6;
-      arr[base] = cx - ribbonHalfW;
-      arr[base + 3] = cx + ribbonHalfW;
+      arr[base] = cx - roadHalf;
+      arr[base + 3] = cx + roadHalf;
     }
     posAttr.needsUpdate = true;
 
     this.roadTexture.offset.y = (d / c.roadTileLength) % 1;
     this.grassTexture.offset.y = (d / 56.25) % 1;
 
-    // 2. 施設建物（実距離ベースで右路肩へ配置）と予告看板
+    // 2. 施設建物・予告看板配置
     const visibleFacs = game.visibleFacilities;
     for (const node of this.facilityNodes.values()) {
       node.complex.visible = false;
@@ -350,11 +578,7 @@ export class ThreeDriveScene {
 
       const rel = fac.worldZ - d;
       if (rel > c.facilityCullDist && rel < 420) {
-        node.complex.position.set(
-          curveOffsetAt(fac.worldZ, c) + roadHalf,
-          0,
-          -rel
-        );
+        node.complex.position.set(this.roadCenterAtRel(rel) + roadHalf, 0, -rel);
         node.complex.rotation.y = curveHeadingAt(fac.worldZ, c);
         node.complex.visible = true;
       }
@@ -363,7 +587,7 @@ export class ThreeDriveScene {
       const signRel = signWorldZ - d;
       if (signRel > -12 && signRel < 400) {
         node.advanceSign.position.set(
-          curveOffsetAt(signWorldZ, c) + roadHalf,
+          this.roadCenterAtRel(signRel) + roadHalf,
           0,
           -signRel
         );
@@ -372,7 +596,7 @@ export class ThreeDriveScene {
       }
     }
 
-    // 3. 路側物（木・街灯）— 施設周りは右側だけ非表示にして建物干渉を防ぐ
+    // 3. 路側物（木・街灯）
     for (const item of this.roadside) {
       let rel = (item.worldZ - d) % item.cycle;
       if (rel < -24) rel += item.cycle;
@@ -389,7 +613,7 @@ export class ThreeDriveScene {
       item.mesh.visible = clear;
       if (clear) {
         item.mesh.position.set(
-          curveOffsetAt(wz, c) + item.side * (roadHalf + 2.2),
+          this.roadCenterAtRel(rel) + item.side * (roadHalf + 2.2),
           0,
           -rel
         );
@@ -398,7 +622,7 @@ export class ThreeDriveScene {
       }
     }
 
-    // 4. 背景建物（施設と混同しない一般の街並み・家・ビル・倉庫）
+    // 4. 背景建物
     for (const b of this.bgBuildings) {
       let rel = (b.worldZ - d) % b.cycle;
       if (rel < -30) rel += b.cycle;
@@ -415,7 +639,7 @@ export class ThreeDriveScene {
       b.mesh.visible = clear;
       if (clear) {
         b.mesh.position.set(
-          curveOffsetAt(wz, c) + b.side * (roadHalf + b.depthOffset),
+          this.roadCenterAtRel(rel) + b.side * (roadHalf + b.depthOffset),
           0,
           -rel
         );
@@ -424,103 +648,76 @@ export class ThreeDriveScene {
       }
     }
 
-    // 5. 自車移動・ロール・ブレーキライト
-    if (this.steerDir !== 0 && driving) {
-      this.playerLane = Math.max(
-        -c.laneClamp,
-        Math.min(c.laneClamp, this.playerLane + this.steerDir * c.steerSpeed * dt)
-      );
+    // 5. 他車配置（道路リボンの実中心 + lane * laneWidth）
+    for (const car of this.trafficPool) {
+      if (!car.active) continue;
+      const rel = car.worldZ - d;
+      car.mesh.visible = rel > -14 && rel < 405;
+      if (car.mesh.visible) {
+        car.mesh.position.set(
+          this.roadCenterAtRel(rel) + car.lane * c.laneWidth,
+          0,
+          -rel
+        );
+        car.mesh.rotation.y = curveHeadingAt(car.worldZ, c);
+      }
     }
-    const targetLaneX = game.state === 'stopped' ? 2.3 : this.playerLane;
-    this._prevPlayerX = this._playerX;
-    this._playerX += (targetLaneX - this._playerX) * Math.min(1, dt * 8);
+
+    // 6. 自車配置（道路リボンの実中心 + _playerX * laneWidth）
     const lateralVel = (this._playerX - this._prevPlayerX) / Math.max(0.001, dt);
+    this._impactPitch *= Math.max(0, 1 - dt * 9);
+    this._impactRoll *= Math.max(0, 1 - dt * 10);
 
     const playerWorldZ = d + c.playerCarZ;
-    const px = curveOffsetAt(playerWorldZ, c) + this._playerX * c.laneWidth;
+    const playerRoadCenter = this.roadCenterAtRel(c.playerCarZ);
+    const px = playerRoadCenter + this._playerX * c.laneWidth;
     const bounce =
-      driving && this.speed > 1 ? Math.sin(performance.now() * 0.012) * 0.025 : 0;
+      driving && this.speed > 1 ? Math.sin(performance.now() * 0.012) * 0.02 : 0;
+
     this.playerCar.position.set(px, bounce, -c.playerCarZ);
     this.playerCar.rotation.y =
-      curveHeadingAt(playerWorldZ, c) - lateralVel * 0.045;
-    this.playerCar.rotation.z = -lateralVel * 0.025;
+      curveHeadingAt(playerWorldZ, c) - lateralVel * 0.055;
+    this.playerCar.rotation.z = -lateralVel * 0.03 + this._impactRoll;
+    this.playerCar.rotation.x = this._impactPitch;
 
     if (this.playerCar.userData.brakeMat) {
-      this.playerCar.userData.brakeMat.emissiveIntensity =
-        game.state === 'stopped' ? 2.1 : 0.85;
+      const braking =
+        game.state === 'stopped' ||
+        this.blockedByTraffic ||
+        this.shake > 0.2;
+      this.playerCar.userData.brakeMat.emissiveIntensity = braking ? 2.2 : 0.85;
     }
     if (this.playerCar.userData.marker) {
       this.playerCar.userData.marker.position.y =
         1.85 + Math.sin(performance.now() * 0.006) * 0.07;
     }
 
-    // 6. 他車の出現・移動・衝突判定
-    if (driving && this.speed > 8) {
-      this.nextTrafficIn -= dt;
-      if (this.nextTrafficIn <= 0) {
-        this._spawnTrafficAt(d + c.trafficSpawnDist);
-        this.nextTrafficIn =
-          c.trafficIntervalMin +
-          Math.random() * (c.trafficIntervalMax - c.trafficIntervalMin);
-      }
-    }
-
-    let collided = false;
-    for (const car of this.trafficPool) {
-      if (!car.active) continue;
-      // プレイヤーが停車中でも他車は通常走行で追い抜いていく
-      car.worldZ += c.trafficSpeed * dt;
-      const rel = car.worldZ - d;
-      if (rel < -18) {
-        car.active = false;
-        car.mesh.visible = false;
-        continue;
-      }
-
-      car.mesh.visible = rel > -14 && rel < 405;
-      if (car.mesh.visible) {
-        car.mesh.position.set(
-          curveOffsetAt(car.worldZ, c) + car.lane * c.laneWidth,
-          0,
-          -rel
-        );
-        car.mesh.rotation.y = curveHeadingAt(car.worldZ, c);
-      }
-
-      if (
-        driving &&
-        !car.hit &&
-        Math.abs(rel - c.playerCarZ) < c.collisionZRange &&
-        Math.abs(car.lane - this._playerX) < c.collisionLaneRange
-      ) {
-        car.hit = true;
-        collided = true;
-        this.shake = 0.35;
-      }
-    }
-
-    // 7. カメラ追従（カーブ追従＋自車レーン軽追従＋接触シェイク）
+    // 7. カメラ追従（道路中心の 1.0 倍基準＋強い自車車線追従で中央に映す）
     let shakeX = 0;
     let shakeY = 0;
     if (this.shake > 0) {
       this.shake = Math.max(0, this.shake - dt);
-      const amp = 0.36 * (this.shake / 0.35);
+      const amp = c.impactShakeAmp * (this.shake / c.impactShakeDuration);
       shakeX = (Math.random() - 0.5) * amp;
       shakeY = (Math.random() - 0.5) * amp;
     }
 
+    const tangentShift =
+      curveSlopeAt(playerWorldZ, c) * (c.cameraBack - c.playerCarZ) * 0.45;
+    const camFollowRatio = game.state === 'stopped' ? 0.86 : 0.78;
+    const lookFollowRatio = game.state === 'stopped' ? 0.72 : 0.58;
+
     this.camera.position.set(
-      curveOffsetAt(d, c) * 0.92 + this._playerX * c.laneWidth * 0.45 + shakeX,
+      playerRoadCenter - tangentShift + this._playerX * c.laneWidth * camFollowRatio + shakeX,
       c.cameraHeight + shakeY,
       c.cameraBack
     );
     this.camera.lookAt(
-      curveOffsetAt(d + 32, c) + this._playerX * c.laneWidth * 0.28,
+      this.roadCenterAtRel(28) + this._playerX * c.laneWidth * lookFollowRatio,
       1.15,
-      -32
+      -28
     );
 
     this.renderer.render(this.scene, this.camera);
-    return collided;
   }
 }

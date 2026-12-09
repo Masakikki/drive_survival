@@ -165,6 +165,15 @@ body {
   box-shadow: 0 0 16px rgba(255, 209, 102, 0.35);
 }
 
+.facility-banner.wrong-lane {
+  border-color: #f59e0b;
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.28);
+}
+
+.facility-banner.wrong-lane .facility-recover {
+  color: #fde68a;
+}
+
 .facility-banner-main {
   display: flex;
   align-items: center;
@@ -494,7 +503,8 @@ body {
 .stop-btn {
   flex: 1.55;
   background: #303d4b;
-  color: #7d8f9f;
+  color: #9bb0c2;
+  font-size: 14px;
 }
 
 .stop-btn.ready {

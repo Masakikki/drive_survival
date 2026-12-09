@@ -3,7 +3,8 @@ import { CONFIG } from './config.js';
 /**
  * コアゲームロジック（描画・DOM・Three.jsから完全に独立）
  *
- * ゲージ増加、実距離ベースの施設スポーン・停車判定、衝突ペナルティ、ゲームオーバーを管理する。
+ * ゲージ増加、実距離ベースの施設スポーン・右車線限定停車判定・3フェーズ停車、
+ * 衝突ペナルティ、ゲームオーバーを管理する。
  */
 export class DriveSurvivalGame {
   constructor(config = CONFIG, rng = Math.random) {
@@ -15,6 +16,7 @@ export class DriveSurvivalGame {
   reset() {
     this.distance = 0; // 表示用の走行距離 (km)
     this.worldZ = 0; // 3D空間上の走行距離 (m)
+    this.playerLane = 0; // -1(左) / 0(中央) / 1(右)
     this.gauges = {
       toilet: 0,
       hunger: 0,
@@ -22,12 +24,16 @@ export class DriveSurvivalGame {
       fuel: 0,
     };
     this.state = 'driving'; // 'driving' | 'stopped' | 'gameover'
+    this.stopPhase = null; // null | 'entering' | 'parked' | 'exiting'
     this.gameOverKey = null;
     this.stopTimer = 0;
+    this.exitTimer = 0;
+    this.stopTargetWorldZ = null;
     this.stoppedFacility = null;
     this.lastRecovery = null;
     this.collisionCount = 0;
     this.stopsCount = 0;
+    this._enterElapsed = 0;
 
     this._lastFacilityType = null;
     this._nextFacilityId = 1;
@@ -38,6 +44,10 @@ export class DriveSurvivalGame {
       4.5 * this.config.scrollSpeed + this.config.facilityStopStartDist;
     this._scheduleFacilityAt(firstWorldZ);
     this._fillFacilityQueue();
+  }
+
+  setPlayerLane(lane) {
+    this.playerLane = Math.max(-1, Math.min(1, Math.round(lane)));
   }
 
   _randomIntervalSec() {
@@ -73,7 +83,6 @@ export class DriveSurvivalGame {
     while (true) {
       const last = this.scheduledFacilities[this.scheduledFacilities.length - 1];
       if (!last || last.worldZ >= horizon) break;
-      // 前の施設が停車終了してから次の施設が停車開始するまでの間隔 = random(4..8)s * scrollSpeed
       const windowSpan = c.facilityStopStartDist - c.facilityStopEndDist;
       const gap = this._randomIntervalSec() * c.scrollSpeed;
       this._scheduleFacilityAt(last.worldZ + windowSpan + gap);
@@ -91,7 +100,14 @@ export class DriveSurvivalGame {
   }
 
   /**
-   * 現在「止まる」ことが可能な施設（未訪問で停車レンジ内かつ走行中）
+   * 施設に面した車線（一番右の車線 = +1）にいるか
+   */
+  get isInFacilityLane() {
+    return Math.round(this.playerLane) === 1;
+  }
+
+  /**
+   * 建物の横/進入レンジ内にいる未訪問の施設（車線に関わらず返す）
    */
   get facility() {
     if (this.state !== 'driving') return null;
@@ -104,6 +120,13 @@ export class DriveSurvivalGame {
       }
     }
     return null;
+  }
+
+  /**
+   * 実際に「止まる」ことができる状態か（建物横かつ右車線）
+   */
+  get canStop() {
+    return Boolean(this.facility && this.isInFacilityLane);
   }
 
   /**
@@ -156,11 +179,13 @@ export class DriveSurvivalGame {
   }
 
   /**
-   * 施設に停車してゲージを回復する
+   * 施設に停車してゲージを回復する（右車線かつ施設横でのみ有効）
    */
   tryStop() {
     const target = this.facility;
-    if (this.state !== 'driving' || !target) return false;
+    if (this.state !== 'driving' || !target || !this.isInFacilityLane) {
+      return false;
+    }
 
     const recovered = {};
     for (const key of Object.keys(this.gauges)) {
@@ -175,8 +200,39 @@ export class DriveSurvivalGame {
     this.lastRecovery = recovered;
     this.stopsCount += 1;
     this.state = 'stopped';
+    this.stopPhase = 'entering';
     this.stopTimer = this.config.stopDurationSec;
+    this.exitTimer = 0;
+    this._enterElapsed = 0;
+    // 自車位置(worldZ + playerCarZ)より手前には戻らず、建物正面へ前進して停車する
+    this.stopTargetWorldZ = Math.max(
+      this.worldZ + this.config.playerCarZ + 3,
+      target.worldZ
+    );
     return true;
+  }
+
+  /**
+   * 建物前への進入が完了し、停車休憩フェーズへ移る
+   */
+  completeFacilityEntry() {
+    if (this.state === 'stopped' && this.stopPhase === 'entering') {
+      this.stopPhase = 'parked';
+    }
+  }
+
+  /**
+   * 施設から本線右車線への合流が完了し、通常走行へ復帰する
+   */
+  completeFacilityExit() {
+    if (this.state !== 'stopped') return;
+    this.stopPhase = null;
+    this.stopTimer = 0;
+    this.exitTimer = 0;
+    this.stopTargetWorldZ = null;
+    this.stoppedFacility = null;
+    this.playerLane = 1;
+    this.state = 'driving';
   }
 
   /**
@@ -214,18 +270,36 @@ export class DriveSurvivalGame {
     }
 
     if (this.state === 'stopped') {
-      this.stopTimer -= dt;
-      if (this.stopTimer <= 0) {
-        this.stopTimer = 0;
-        this.stoppedFacility = null;
-        this.state = 'driving';
+      if (this.stopPhase === 'entering') {
+        this._enterElapsed += dt;
+        if (this._enterElapsed >= this.config.facilityEnterFallbackSec) {
+          this.completeFacilityEntry();
+        }
+      } else if (this.stopPhase === 'parked') {
+        this.stopTimer -= dt;
+        if (this.stopTimer <= 0) {
+          this.stopTimer = 0;
+          this.stopPhase = 'exiting';
+          this.exitTimer = this.config.facilityExitSec;
+        }
+      } else if (this.stopPhase === 'exiting') {
+        this.exitTimer -= dt;
+        if (this.exitTimer <= 0) {
+          this.completeFacilityExit();
+        }
       }
       this._pruneOldFacilities();
       this._fillFacilityQueue();
       return;
     }
 
-    this.distance += this.config.speedKmPerSec * dt;
+    // 追突などで減速中は実速度に比例して距離が伸びる
+    const kmGain =
+      deltaWorldZ !== null
+        ? this.config.speedKmPerSec * (Math.max(0, dz) / this.config.scrollSpeed)
+        : this.config.speedKmPerSec * dt;
+    this.distance += kmGain;
+
     const ramp = 1 + this.distance * this.config.rampPerKm;
     for (const key of Object.keys(this.gauges)) {
       this.gauges[key] += this.config.gaugeRates[key] * ramp * dt;

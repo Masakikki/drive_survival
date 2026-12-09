@@ -1,0 +1,524 @@
+:root {
+  --bg: #0d1218;
+  --panel: #17202a;
+  --panel-border: #253342;
+  --text: #f3f7fa;
+  --muted: #93a6b8;
+  --ok: #3fbf7f;
+  --warn: #f7c948;
+  --danger: #ef476f;
+  --accent: #ffd166;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  height: 100%;
+  width: 100%;
+  overflow-x: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#app {
+  width: 100%;
+  height: 100dvh;
+  max-width: 500px;
+  margin: 0 auto;
+  padding: 8px 10px calc(10px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+}
+
+/* ヘッダー */
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-width: 0;
+  padding: 6px 10px;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  flex-shrink: 0;
+}
+
+.title-block {
+  min-width: 0;
+}
+
+.title-block h1 {
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1.2;
+}
+
+.best-badge {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.best-badge strong {
+  color: var(--accent);
+}
+
+.score-block {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.distance {
+  font-size: 24px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.distance small {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-left: 2px;
+}
+
+.status-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #233344;
+  color: #cfe3f5;
+  white-space: nowrap;
+}
+
+.status-pill.stopped {
+  background: rgba(63, 191, 127, 0.22);
+  color: #7ef0b5;
+}
+
+.status-pill.gameover {
+  background: rgba(239, 71, 111, 0.25);
+  color: #ff9bb3;
+}
+
+/* 3Dステージ */
+.stage-wrap {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 220px;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--panel-border);
+  background: #9ec8e8;
+}
+
+#threeContainer {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  touch-action: none;
+  cursor: pointer;
+}
+
+#threeContainer canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+/* 施設バナー */
+.facility-banner {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: 8px;
+  background: rgba(15, 22, 30, 0.86);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  padding: 6px 9px;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.facility-banner.stoppable {
+  border-color: var(--accent);
+  box-shadow: 0 0 16px rgba(255, 209, 102, 0.35);
+}
+
+.facility-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.facility-tag {
+  font-size: 12px;
+  font-weight: 800;
+  padding: 4px 8px;
+  border-radius: 7px;
+  color: #fff;
+  background: #2e7d4f;
+  flex-shrink: 0;
+}
+
+.facility-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.facility-title {
+  font-size: 13px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.facility-recover {
+  font-size: 11px;
+  color: #bfe8d0;
+  margin-top: 1px;
+}
+
+.facility-countdown {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.facility-progress {
+  height: 4px;
+  margin-top: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.facility-progress > div {
+  height: 100%;
+  width: 100%;
+  background: var(--accent);
+  transition: width 0.08s linear;
+}
+
+/* フラッシュ・トースト・ヒント */
+.flash-vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 42px rgba(239, 71, 111, 0);
+  transition: box-shadow 0.2s ease-out;
+  z-index: 3;
+}
+
+.flash-vignette.active {
+  box-shadow: inset 0 0 56px rgba(239, 71, 111, 0.9);
+}
+
+.toast {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  background: rgba(15, 22, 30, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #fff;
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.tap-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  background: rgba(13, 18, 24, 0.72);
+  color: #e4edf5;
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  pointer-events: none;
+  white-space: nowrap;
+  transition: opacity 0.6s ease;
+  z-index: 4;
+}
+
+.tap-hint.fade {
+  opacity: 0;
+}
+
+/* ゲームオーバー */
+.gameover-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(10, 14, 20, 0.78);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 10;
+}
+
+.gameover-card {
+  width: 100%;
+  max-width: 310px;
+  background: #1a232e;
+  border: 1px solid #354759;
+  border-radius: 16px;
+  padding: 18px 16px;
+  text-align: center;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.45);
+}
+
+.gameover-kicker {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: var(--danger);
+}
+
+.gameover-card .reason {
+  font-size: 17px;
+  font-weight: 800;
+  margin-top: 6px;
+}
+
+.score-summary {
+  margin-top: 12px;
+  padding: 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.score-main {
+  font-size: 32px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-main small {
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.score-meta {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.new-record {
+  display: inline-block;
+  margin-top: 8px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 209, 102, 0.2);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+#restartBtn {
+  width: 100%;
+  margin-top: 14px;
+  padding: 13px;
+  border: none;
+  border-radius: 11px;
+  background: var(--ok);
+  color: #0b1a12;
+  font-size: 16px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+/* 読み込み失敗 */
+.load-error {
+  position: absolute;
+  inset: 0;
+  background: rgba(30, 16, 22, 0.94);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 20px;
+  text-align: center;
+  font-size: 13px;
+  color: #ffd0db;
+  z-index: 20;
+}
+
+.load-error-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.load-error button,
+.load-error a {
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: none;
+  background: #ef476f;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.load-error a {
+  background: #354759;
+}
+
+/* 2x2 ゲージダッシュボード */
+.dashboard {
+  min-width: 0;
+  background: var(--panel);
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  padding: 8px 10px;
+  flex-shrink: 0;
+}
+
+.gauges-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 7px 12px;
+}
+
+.gauge {
+  min-width: 0;
+}
+
+.gauge-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 3px;
+}
+
+.gauge-head .val {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+
+.bar {
+  height: 10px;
+  background: #24313f;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.bar > div {
+  height: 100%;
+  width: 0%;
+  background: var(--ok);
+  border-radius: 999px;
+  transition: width 0.14s linear, background-color 0.2s;
+}
+
+.bar > div.warn {
+  background: var(--warn);
+}
+
+.bar > div.danger {
+  background: var(--danger);
+  animation: dangerPulse 0.7s ease-in-out infinite alternate;
+}
+
+@keyframes dangerPulse {
+  from { filter: brightness(0.95); }
+  to { filter: brightness(1.28); }
+}
+
+/* 操作ボタン */
+.controls {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.controls button {
+  border: 1px solid var(--panel-border);
+  border-radius: 12px;
+  padding: 14px 6px;
+  font-size: 16px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.06s ease, background-color 0.15s ease;
+}
+
+.controls button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.steer-btn {
+  flex: 1;
+  background: #23303e;
+  color: var(--text);
+}
+
+.stop-btn {
+  flex: 1.55;
+  background: #303d4b;
+  color: #7d8f9f;
+}
+
+.stop-btn.ready {
+  background: var(--accent);
+  border-color: #ffe8a3;
+  color: #1f1a0d;
+  box-shadow: 0 0 18px rgba(255, 209, 102, 0.35);
+}
+
+.stop-btn:disabled {
+  cursor: default;
+}
+
+.hidden {
+  display: none !important;
+}
+
+@media (max-height: 680px) {
+  #app {
+    gap: 6px;
+    padding: 6px 8px calc(8px + env(safe-area-inset-bottom));
+  }
+  .controls button {
+    padding: 11px 6px;
+    font-size: 15px;
+  }
+}

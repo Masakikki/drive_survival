@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>ドライブサバイバル | 3D Drive Survival</title>
+  <link rel="stylesheet" href="./css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="title-block">
+        <h1>ドライブサバイバル</h1>
+        <span class="best-badge">BEST <strong id="bestDistance">0.0</strong> km</span>
+      </div>
+      <div class="score-block">
+        <div class="distance"><span id="distance">0.0</span><small>km</small></div>
+        <div class="status-pill" id="statusLine">走行中</div>
+      </div>
+    </header>
+
+    <main class="stage-wrap">
+      <div id="threeContainer" aria-label="3Dドライブ画面（左右タップで車線変更）"></div>
+
+      <!-- 接近・停車可能施設バナー -->
+      <div class="facility-banner hidden" id="facilityBanner">
+        <div class="facility-banner-main">
+          <span class="facility-tag" id="facilityTag">SA</span>
+          <div class="facility-text">
+            <div class="facility-title" id="facilityTitle">サービスエリア</div>
+            <div class="facility-recover" id="facilityRecover"></div>
+          </div>
+          <div class="facility-countdown" id="facilityCountdown">5.0s</div>
+        </div>
+        <div class="facility-progress"><div id="facilityProgressBar"></div></div>
+      </div>
+
+      <!-- 一瞬の衝突/回復フィードバック -->
+      <div class="flash-vignette" id="collisionFlash"></div>
+      <div class="toast hidden" id="feedbackToast"></div>
+
+      <!-- 初期操作ヒント -->
+      <div class="tap-hint" id="tapHint">画面左右タップ または ◀ ▶ で車線変更</div>
+
+      <!-- ゲームオーバーオーバーレイ -->
+      <div class="gameover-overlay hidden" id="gameoverBox" role="dialog" aria-modal="true">
+        <div class="gameover-card">
+          <div class="gameover-kicker">GAME OVER</div>
+          <div class="reason" id="gameoverReason"></div>
+          <div class="score-summary">
+            <div class="score-main"><span id="gameoverScore">0.0</span> <small>km</small></div>
+            <div class="score-meta" id="gameoverMeta"></div>
+          </div>
+          <div class="new-record hidden" id="newRecordBadge">🏆 NEW RECORD!</div>
+          <button id="restartBtn" type="button">もう一度走る</button>
+        </div>
+      </div>
+
+      <!-- Three.js 読み込み失敗時のフォールバック -->
+      <div class="load-error hidden" id="loadError">
+        <p>3Dエンジンの読み込みに失敗しました。通信状況を確認してください。</p>
+        <div class="load-error-actions">
+          <button type="button" onclick="location.reload()">再読み込み</button>
+          <a href="./sandbox/prototype-3d.html">軽量2D/疑似3D版を開く</a>
+        </div>
+      </div>
+    </main>
+
+    <section class="dashboard" aria-label="車両・ドライバー状態ゲージ">
+      <div class="gauges-grid" id="gauges"></div>
+    </section>
+
+    <footer class="controls" aria-label="運転操作">
+      <button id="leftBtn" type="button" class="steer-btn">◀ 左</button>
+      <button id="stopBtn" type="button" class="stop-btn" disabled>止まる</button>
+      <button id="rightBtn" type="button" class="steer-btn">右 ▶</button>
+    </footer>
+  </div>
+
+  <script>
+    window.setTimeout(function () {
+      if (!window.__driveSurvivalReady) {
+        var el = document.getElementById('loadError');
+        if (el) el.classList.remove('hidden');
+      }
+    }, 6000);
+  </script>
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>

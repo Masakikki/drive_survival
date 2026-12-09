@@ -24,15 +24,18 @@ export const CONFIG = {
     sleepy: 0.30,
     fuel: 0.44,
   },
-  gaugeRateMultiplier: 1.2, // 全ゲージ増加率への一括倍率（+20%・微調整用）
+  gaugeRateMultiplier: 1.4, // 全ゲージ増加率への一括倍率（+40%・微調整用）
   rampPerKm: 0.0012,
   collisionGaugePenalty: 6,
   missionBonusGaugeRecover: 5, // 区間ミッション達成報酬：全ゲージ -5%
   missionFuelReserveMaxGauge: 50,
 
   // --- 周回エンドレス難易度・ピット補給 ---
-  lapGaugeRateBonus: 0.15, // 周回ごとにゲージ増加率 +15% (1 + (lap - 1) * bonus)
-  lapTrafficIntervalFactor: 0.88, // 周回ごとに他車出現間隔を短縮 (下限 0.45)
+  lapGaugeRateBonus: 0.25, // 周回ごとにゲージ増加率 +25% (1周目 1.0x / 2周目 1.25x / 3周目 1.5x)
+  lapTrafficIntervalFactor: 0.75, // 周回ごとに他車出現間隔を25%短縮
+  lapTrafficMinFactor: 0.4, // 他車出現間隔の最短倍率下限
+  lapDoubleSpawnBaseChance: 0.22, // 2周目以降の別車線同時スポーン基本確率 (上限 0.55)
+  trafficPoolPerKind: 7, // 他車InstancedMeshプール（3種×7 = 21台、ドローコール増なし）
   lapStartGaugeRecover: 25, // 2周目以降の周回開始時ピット補給回復量
 
   // --- 称号システム判定しきい値 ---

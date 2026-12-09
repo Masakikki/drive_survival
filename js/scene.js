@@ -526,7 +526,7 @@ export class ThreeDriveScene {
   _buildTrafficInstanced() {
     const kinds = ['sedan', 'suv', 'van'];
     const colors = this.config.trafficColors;
-    const perKind = 5;
+    const perKind = this.config.trafficPoolPerKind || 7;
 
     this.trafficPool = [];
     this.trafficGroups = {};
@@ -591,7 +591,7 @@ export class ThreeDriveScene {
         break;
       }
     }
-    if (!slot) return;
+    if (!slot) return null;
 
     const lane =
       forcedLane !== null
@@ -602,7 +602,7 @@ export class ThreeDriveScene {
       const other = this.trafficPool[i];
       if (!other.active) continue;
       if (Math.abs(other.worldZ - worldZ) < 18 && other.lane === lane) {
-        return;
+        return null;
       }
     }
 
@@ -610,6 +610,7 @@ export class ThreeDriveScene {
     slot.lane = lane;
     slot.worldZ = worldZ;
     slot.hit = false;
+    return lane;
   }
 
   _facilityApproachLaneX() {
@@ -651,11 +652,26 @@ export class ThreeDriveScene {
     if (driving && this.speed > 8) {
       this.nextTrafficIn -= dt;
       if (this.nextTrafficIn <= 0) {
-        this._spawnTrafficAt(this.distance + c.trafficSpawnDist);
-        const lapFactor = Math.max(
-          0.45,
-          Math.pow(c.lapTrafficIntervalFactor || 0.88, Math.max(0, (game.lap || 1) - 1))
+        const spawnZ = this.distance + c.trafficSpawnDist;
+        const firstLane = this._spawnTrafficAt(spawnZ);
+        const lap = game.lap || 1;
+        // 2周目以降は確率で別車線にもオフセット配置し、1車線以上の逃げ道を確保しつつ交通量を増やす
+        const doubleChance = Math.min(
+          0.55,
+          Math.max(0, lap - 1) * (c.lapDoubleSpawnBaseChance ?? 0.22)
         );
+        if (firstLane !== null && doubleChance > 0 && Math.random() < doubleChance) {
+          const altLanes = [-1, 0, 1].filter((l) => l !== firstLane);
+          const secondLane = altLanes[Math.floor(Math.random() * altLanes.length)];
+          this._spawnTrafficAt(spawnZ + 16 + Math.random() * 14, secondLane);
+        }
+        const lapFactor =
+          typeof game.getTrafficIntervalMultiplier === 'function'
+            ? game.getTrafficIntervalMultiplier()
+            : Math.max(
+                c.lapTrafficMinFactor || 0.4,
+                Math.pow(c.lapTrafficIntervalFactor || 0.75, Math.max(0, lap - 1))
+              );
         this.nextTrafficIn =
           (c.trafficIntervalMin +
             Math.random() * (c.trafficIntervalMax - c.trafficIntervalMin)) *

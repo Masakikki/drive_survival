@@ -597,8 +597,8 @@ test('goalReached grants Priority 0 title and result/share reflect location, mei
   );
 });
 
-test('gaugeRateMultiplier (+20%) scales all gauge rates uniformly while preserving ratios', () => {
-  assertClose(CONFIG.gaugeRateMultiplier, 1.2, 1e-9, 'CONFIG multiplier is 1.2 (+20%)');
+test('gaugeRateMultiplier (+40%) scales all gauge rates uniformly while preserving ratios', () => {
+  assertClose(CONFIG.gaugeRateMultiplier, 1.4, 1e-9, 'CONFIG multiplier is 1.4 (+40%)');
 
   const baseConfig = { ...CONFIG, gaugeRateMultiplier: 1.0, rampPerKm: 0 };
   const boostedConfig = { ...CONFIG, rampPerKm: 0 };
@@ -613,9 +613,9 @@ test('gaugeRateMultiplier (+20%) scales all gauge rates uniformly while preservi
   for (const k of Object.keys(CONFIG.gaugeRates)) {
     assertClose(
       gBoosted.gauges[k] / gBase.gauges[k],
-      1.2,
+      1.4,
       1e-6,
-      `${k} rate scaled by 1.2x`
+      `${k} rate scaled by 1.4x`
     );
   }
   assertClose(
@@ -666,22 +666,42 @@ test('1st lap triggers ending with clear time, continueNextLap reverses route & 
     1e-6,
     '25km minus overshoot from Sapporo to Hakodate'
   );
+  assert(
+    game.route.formatHudNextText(prog) === '函館まで あと25km',
+    `2nd lap HUD resets goal banner and shows next city distance, got: ${game.route.formatHudNextText(prog)}`
+  );
   assert(prog.inFerrySection === false, 'not in ferry before Hakodate');
 
   // Reverse ferry strictly between Hakodate (258+25=283) and Aomori (258+39=297)
-  game.distance = 284;
+  game.distance = 285;
   game.update(0.01, 0);
   assert(game.inFerrySection === true, 'in reverse ferry between Hakodate and Aomori');
+  assert(
+    game.route.formatHudNextText(game.routeProgress) === '⛴ フェリー → 青森 あと12km',
+    '2nd lap reverse ferry HUD shows ferry distance to Aomori'
+  );
   game.distance = 298;
   game.update(0.01, 0);
   assert(game.inFerrySection === false, 'exited reverse ferry upon reaching Aomori');
 
-  // Lap 2 difficulty scales gauge rate by 1 + lapGaugeRateBonus
+  // Lap 2 difficulty scales gauge rate (+25%/lap) and traffic interval (*0.75/lap)
   const lap1Test = new DriveSurvivalGame({ ...CONFIG, rampPerKm: 0 }, () => 0.5, ROUTE_JAPAN_DATA);
   const lap2Test = new DriveSurvivalGame({ ...CONFIG, rampPerKm: 0 }, () => 0.5, ROUTE_JAPAN_DATA);
   lap1Test.start();
   lap2Test.start();
   lap2Test.lap = 2;
+  assertClose(
+    lap2Test.getEffectiveGaugeRateMultiplier() / lap1Test.getEffectiveGaugeRateMultiplier(),
+    1 + CONFIG.lapGaugeRateBonus,
+    1e-6,
+    'effective gauge multiplier scales +25% on lap 2'
+  );
+  assertClose(
+    lap2Test.getTrafficIntervalMultiplier(),
+    CONFIG.lapTrafficIntervalFactor,
+    1e-6,
+    'traffic interval multiplier shortens to 0.75x on lap 2'
+  );
   lap1Test.update(1.0, 0);
   lap2Test.update(1.0, 0);
   assertClose(
@@ -698,6 +718,10 @@ test('1st lap triggers ending with clear time, continueNextLap reverses route & 
   assert(game.lap === 3 && game.state === 'driving', 'auto advances into lap 3 driving');
   prog = game.routeProgress;
   assert(prog.direction === 'forward' && prog.currentCheckpoint.city === '鹿児島', 'lap 3 flips back forward from Kagoshima');
+  assert(
+    game.route.formatHudNextText(prog) === '熊本まで あと17km',
+    '3rd lap HUD shows distance to Kumamoto'
+  );
 });
 
 test('meibutsuList rotates per lap across all 3 variants and keeps unique IDs across laps', () => {

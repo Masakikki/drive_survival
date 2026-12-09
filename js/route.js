@@ -248,6 +248,27 @@ export class JapanRoute {
     return `${progress.currentCheckpoint.city} 走行中`;
   }
 
+  /**
+   * 走行中HUD中央に表示する次都市・残距離テキスト（周回単位で判定）
+   */
+  formatHudNextText(progress) {
+    if (!progress) return '';
+    if (progress.lapGoalReached) {
+      return `🏆 ${progress.currentCheckpoint.city}ゴール！${this.goalTitle}`;
+    }
+    if (!progress.nextCheckpoint) return '';
+
+    const remLabel =
+      progress.displayKmToNext >= 1.0
+        ? `${Math.ceil(progress.displayKmToNext - 1e-6)}km`
+        : formatDisplayDistance(progress.displayKmToNext);
+
+    if (progress.inFerrySection) {
+      return `⛴ フェリー → ${progress.nextCheckpoint.city} あと${remLabel}`;
+    }
+    return `${progress.nextCheckpoint.city}まで あと${remLabel}`;
+  }
+
   formatPrefectureEnter(prefecture) {
     return `${prefecture}に入りました`;
   }

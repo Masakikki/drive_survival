@@ -549,6 +549,24 @@ export class DriveSurvivalGame {
     return this.route ? this.route.getProgress(this.distance, this.lap) : null;
   }
 
+  /**
+   * 現在の周回数を加味した実質ゲージ増加倍率を返す
+   */
+  getEffectiveGaugeRateMultiplier() {
+    const mult = this.config.gaugeRateMultiplier ?? 1.0;
+    const lapBonus = this.config.lapGaugeRateBonus ?? 0.25;
+    return mult * (1 + Math.max(0, this.lap - 1) * lapBonus);
+  }
+
+  /**
+   * 現在の周回数に応じた他車出現間隔倍率を返す（周回ごとに短縮）
+   */
+  getTrafficIntervalMultiplier() {
+    const factor = this.config.lapTrafficIntervalFactor ?? 0.75;
+    const minFactor = this.config.lapTrafficMinFactor ?? 0.4;
+    return Math.max(minFactor, Math.pow(factor, Math.max(0, this.lap - 1)));
+  }
+
   _startLegMission(fromCp, nextCp, fromIndex = 0, targetIndex = 1) {
     if (!fromCp || !nextCp) {
       this.activeMission = null;
@@ -899,13 +917,11 @@ export class DriveSurvivalGame {
         : this.config.speedKmPerSec * dt;
     this.distance += kmGain;
 
-    const mult = this.config.gaugeRateMultiplier ?? 1.0;
-    const lapScale =
-      1 + (this.lap - 1) * (this.config.lapGaugeRateBonus ?? 0.15);
+    const effectiveMult = this.getEffectiveGaugeRateMultiplier();
     const ramp = 1 + this.distance * this.config.rampPerKm;
     for (const key of Object.keys(this.gauges)) {
       this.gauges[key] +=
-        this.config.gaugeRates[key] * mult * lapScale * ramp * dt;
+        this.config.gaugeRates[key] * effectiveMult * ramp * dt;
       if (this.gauges[key] >= this.config.warnThreshold) {
         this._legEnteredDanger = true;
         if (this.activeMission?.type === 'no_danger' && this.activeMission.status === 'active') {

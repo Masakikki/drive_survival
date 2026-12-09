@@ -371,17 +371,7 @@ function renderHUD() {
       domCache.routeCity = cityText;
       elRouteCity.textContent = cityText;
     }
-    const remLabel =
-      routeProg.displayKmToNext >= 1.0
-        ? `${Math.ceil(routeProg.displayKmToNext - 1e-6)}km`
-        : formatDisplayDistance(routeProg.displayKmToNext);
-    const nextText = routeProg.goalReached
-      ? '🏆 札幌ゴール！日本縦断制覇'
-      : routeProg.inFerrySection && routeProg.nextCheckpoint
-        ? `⛴ フェリー → ${routeProg.nextCheckpoint.city} あと${remLabel}`
-        : routeProg.nextCheckpoint
-          ? `${routeProg.nextCheckpoint.city}まで あと${remLabel}`
-          : '';
+    const nextText = game.route.formatHudNextText(routeProg);
     if (domCache.routeNext !== nextText) {
       domCache.routeNext = nextText;
       elRouteNext.textContent = nextText;
@@ -742,18 +732,20 @@ function processRouteEvents() {
       sound.playMeibutsuJingle();
       showToast(`🎯 ミッション達成！全ゲージ -${ev.bonusRecover}%`, 2500);
     } else if (ev.type === 'lap_start') {
+      const ratePct = Math.round((game.getEffectiveGaugeRateMultiplier() / (CONFIG.gaugeRateMultiplier || 1) - 1) * 100);
       showRouteNotice(
         `🔄 ${ev.lap}周目スタート！${ev.direction === 'reverse' ? '札幌→鹿児島（逆走）' : '鹿児島→札幌'}`,
         3200
       );
-      showToast(`🔧 ピット補給完了！全ゲージ -${CONFIG.lapStartGaugeRecover}%`, 2400);
+      showToast(`🔥 難度UP（ゲージ+${ratePct}%・交通量増）＆補給 -${CONFIG.lapStartGaugeRecover}%`, 2700);
     } else if (ev.type === 'lap_complete') {
+      const ratePct = Math.round((game.getEffectiveGaugeRateMultiplier() / (CONFIG.gaugeRateMultiplier || 1) - 1) * 100);
       sound.playGoalFanfare();
       showRouteNotice(
         `🏆 ${ev.completedLaps}周完走！${ev.lap}周目（${ev.direction === 'reverse' ? '札幌→鹿児島' : '鹿児島→札幌'}）へ！`,
         3400
       );
-      showToast(`🔧 次周補給！全ゲージ -${CONFIG.lapStartGaugeRecover}%`, 2400);
+      showToast(`🔥 難度UP（ゲージ+${ratePct}%・交通量増）＆補給 -${CONFIG.lapStartGaugeRecover}%`, 2700);
     } else if (ev.type === 'goal_reach') {
       sound.playGoalFanfare();
       showRouteNotice(`🎉 ${ev.checkpoint.city}ゴール！日本縦断制覇！`, 4200);
@@ -884,6 +876,42 @@ container.addEventListener('pointerdown', (e) => {
   const rect = e.currentTarget.getBoundingClientRect();
   steerWithSound(e.clientX - rect.left < rect.width / 2 ? -1 : 1);
 });
+
+// スマホのピンチズーム・連打によるダブルタップズームを防止する
+let lastTouchEndAt = 0;
+document.addEventListener(
+  'touchmove',
+  (e) => {
+    if (e.touches && e.touches.length > 1) {
+      e.preventDefault();
+    }
+  },
+  { passive: false }
+);
+document.addEventListener(
+  'touchend',
+  (e) => {
+    const now = performance.now();
+    const target = e.target;
+    const keepDefaultClick =
+      target instanceof Element &&
+      Boolean(
+        target.closest(
+          'a, .collection-list, .gameover-card, .title-card-gate, #muteBtn, #stopBtn'
+        )
+      );
+    if (!keepDefaultClick && now - lastTouchEndAt < 350) {
+      e.preventDefault();
+    }
+    lastTouchEndAt = now;
+  },
+  { passive: false }
+);
+for (const evName of ['gesturestart', 'gesturechange']) {
+  document.addEventListener(evName, (e) => e.preventDefault(), {
+    passive: false,
+  });
+}
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {

@@ -1,10 +1,18 @@
-import { CONFIG, curveOffsetAt, curveHeadingAt } from '../js/config.js';
+import {
+  CONFIG,
+  curveOffsetAt,
+  curveHeadingAt,
+  worldMetersToDisplayKm,
+  displayKmToWorldMeters,
+  formatDisplayDistance,
+} from '../js/config.js';
 import {
   DriveSurvivalGame,
   evaluateTitleAndMessage,
   buildShareText,
 } from '../js/game.js';
 import { JapanRoute } from '../js/route.js';
+import { ROUTE_JAPAN_DATA } from '../js/route-data.js';
 import { SoundEngine } from '../js/audio.js';
 
 const routeData = JSON.parse(readFile('route-japan.json'));
@@ -353,46 +361,78 @@ test('title system Priority 3 (distance tiers) and multi-line X share format', (
   );
 });
 
-test('JapanRoute loads route-japan.json with 20 checkpoints and 100:1 scale', () => {
-  const route = new JapanRoute(routeData);
+test('unified distance scale maps world meters, building widths, and scrollSpeed consistently', () => {
+  assertClose(
+    worldMetersToDisplayKm(CONFIG.scrollSpeed),
+    CONFIG.speedKmPerSec,
+    1e-9,
+    'scrollSpeed and speedKmPerSec share single scale'
+  );
+  assertClose(displayKmToWorldMeters(2.5), 250, 1e-6, '2.5 display km = 250 world m');
+  assert(formatDisplayDistance(0.6) === '600m', 'sub-km displays in meters');
+  assert(formatDisplayDistance(12.34) === '12.3km', '>= 1km displays in km');
+
+  for (const fac of CONFIG.facilities) {
+    const displayLenMeters = worldMetersToDisplayKm(fac.buildingHalfZ * 2) * 1000;
+    assert(
+      displayLenMeters >= 40 && displayLenMeters <= 95,
+      `${fac.type} building length (${displayLenMeters}m) is realistic tens of meters`
+    );
+  }
+});
+
+test('ROUTE_JAPAN_DATA matches route-japan.json v2 and JapanRoute uses 258km display scale', () => {
+  assert(
+    JSON.stringify(ROUTE_JAPAN_DATA) === JSON.stringify(routeData),
+    'static ROUTE_JAPAN_DATA module matches route-japan.json exactly'
+  );
+  const route = new JapanRoute(ROUTE_JAPAN_DATA);
   assert(route.totalCheckpoints === 20, '20 checkpoints loaded');
-  assert(route.realKmPerGameKm === 100, '100 real km per game km');
-  assertClose(route.goalGameKm, 25.8, 1e-6, 'Sapporo goal at 25.8 game km');
+  assertClose(route.goalDisplayKm, 258, 1e-6, 'Sapporo goal at 258 display km');
 
   const atZero = route.getProgress(0);
   assert(atZero.currentCheckpoint.city === '鹿児島', 'starts in Kagoshima');
   assert(atZero.nextCheckpoint.city === '熊本', 'next city is Kumamoto');
-  assert(atZero.realKmToNext === 170, '170 real km to Kumamoto');
+  assertClose(atZero.displayKmToNext, 17, 1e-6, '17 display km to Kumamoto');
 
-  const beforeFukushima = route.getProgress(16.9); // 1690 real km (50km before Fukushima 1740)
+  const beforeFukushima = route.getProgress(169); // 5km before Fukushima (174)
   assert(
-    route.formatDistanceBoard(beforeFukushima) === '福島まで あと50km',
-    'distance board formats remaining real km to Fukushima'
+    route.formatDistanceBoard(beforeFukushima) === '福島まで あと5km',
+    'distance board formats remaining display km'
   );
-  const beforeSendai = route.getProgress(17.5); // 1750 real km (60km before Sendai 1810)
+  const subKmSendai = route.getProgress(180.4); // 0.6km (=600m) before Sendai (181)
   assert(
-    route.formatDistanceBoard(beforeSendai) === '仙台まで あと60km',
-    'distance board formats remaining real km to Sendai'
+    route.formatDistanceBoard(subKmSendai) === '仙台まで あと600m',
+    'distance board formats < 1km in meters'
   );
 });
 
-test('prefecture_enter fires on border crossing without duplicate in same prefecture', () => {
-  const game = new DriveSurvivalGame(CONFIG, () => 0.5, routeData);
+test('prefecture_enter and landmark_approach fire accurately without duplicate within Hokkaido', () => {
+  const game = new DriveSurvivalGame(CONFIG, () => 0.5, ROUTE_JAPAN_DATA);
   game.start();
   game.consumeEvents();
 
-  // Advance to Kumamoto (1.75 game km = 175 real km)
-  game.distance = 1.7;
-  game.update(0.05, CONFIG.scrollSpeed * 0.05);
+  // Approach Kumamoto landmark (17km - 1.4km = 15.6km -> at 16km)
+  game.distance = 16.0;
+  game.update(0.05, 0);
   let events = game.consumeEvents();
+  assert(
+    events.some((e) => e.type === 'landmark_approach' && e.checkpoint.landmark === '熊本城'),
+    'emits landmark_approach near Kumamoto Castle'
+  );
+
+  // Cross into Kumamoto (17km)
+  game.distance = 17.1;
+  game.update(0.05, 0);
+  events = game.consumeEvents();
   const prefEvents = events.filter((e) => e.type === 'prefecture_enter');
   assert(prefEvents.length === 1 && prefEvents[0].prefecture === '熊本県', 'Kumamoto border crossed');
 
-  // Advance from Hakodate (23.3km, Hokkaido) to Sapporo (25.8km, Hokkaido)
-  game.distance = 23.3;
+  // Hakodate (233km, Hokkaido) -> Sapporo (258km, Hokkaido)
+  game.distance = 233;
   game.update(0.01, 0);
   game.consumeEvents();
-  game.distance = 25.85;
+  game.distance = 258.1;
   game.update(0.01, 0);
   events = game.consumeEvents();
   assert(
@@ -405,21 +445,21 @@ test('prefecture_enter fires on border crossing without duplicate in same prefec
   );
 });
 
-test('Tsugaru Strait Ferry section detected strictly between Aomori and Hakodate', () => {
-  const game = new DriveSurvivalGame(CONFIG, () => 0.5, routeData);
+test('Tsugaru Strait Ferry section detected strictly between Aomori (219) and Hakodate (233)', () => {
+  const game = new DriveSurvivalGame(CONFIG, () => 0.5, ROUTE_JAPAN_DATA);
   game.start();
 
-  game.distance = 21.8; // Before Aomori (2190km)
+  game.distance = 218;
   game.update(0.01, 0);
   assert(game.inFerrySection === false, 'not in ferry before Aomori');
 
-  game.distance = 22.0; // Aomori -> Hakodate ferry section (2190..2330km)
+  game.distance = 220;
   game.update(0.01, 0);
   assert(game.inFerrySection === true, 'in ferry section after Aomori');
   let events = game.consumeEvents();
   assert(events.some((e) => e.type === 'ferry_enter'), 'emits ferry_enter event');
 
-  game.distance = 23.35; // Arrived in Hakodate
+  game.distance = 233.5;
   game.update(0.01, 0);
   assert(game.inFerrySection === false, 'exited ferry section in Hakodate');
   events = game.consumeEvents();
@@ -427,16 +467,15 @@ test('Tsugaru Strait Ferry section detected strictly between Aomori and Hakodate
 });
 
 test('meibutsu is collected only on SA/PA stops in current region and not duplicated', () => {
-  const game = new DriveSurvivalGame(CONFIG, () => 0.5, routeData);
+  const game = new DriveSurvivalGame(CONFIG, () => 0.5, ROUTE_JAPAN_DATA);
   game.start();
   game.setPlayerLane(1);
 
-  // Move game to Hiroshima region (570 real km = 5.7 game km)
-  game.distance = 5.8;
+  // Hiroshima region (57 display km)
+  game.distance = 58;
   game.update(0.01, 0);
   game.consumeEvents();
 
-  // Force next scheduled facility to conv first, then sa, then sa again
   const pz = game.playerWorldZ;
   game.scheduledFacilities = [
     { ...CONFIG.facilities[1], id: 901, worldZ: pz + 10, visited: false, missed: false }, // conv
@@ -444,12 +483,10 @@ test('meibutsu is collected only on SA/PA stops in current region and not duplic
     { ...CONFIG.facilities[3], id: 903, worldZ: pz + 30, visited: false, missed: false }, // pa
   ];
 
-  // Stopping at conv should NOT award meibutsu
   assert(game.tryStop() === true, 'stopped at conv');
   assert(game.collectedMeibutsu.length === 0, 'conv does not award meibutsu');
   game.completeFacilityExit();
 
-  // Stopping at SA awards Hiroshima's もみじ饅頭
   assert(game.tryStop() === true, 'stopped at SA');
   assert(game.collectedMeibutsu.length === 1, 'SA awards meibutsu');
   assert(game.collectedMeibutsu[0].meibutsu === 'もみじ饅頭', 'collected local Hiroshima meibutsu');
@@ -459,14 +496,48 @@ test('meibutsu is collected only on SA/PA stops in current region and not duplic
   );
   game.completeFacilityExit();
 
-  // Stopping at PA in the SAME region does not double-count
   assert(game.tryStop() === true, 'stopped at PA');
   assert(game.collectedMeibutsu.length === 1, 'no duplicate meibutsu in same checkpoint');
 });
 
-test('goalReached grants Priority 0 title and result/share reflect location and meibutsu', () => {
+test('leg missions grant bonus recovery on success and apply zero penalty on failure', () => {
+  // Always pick index 0 candidate ('no_collision' on first leg)
+  const game = new DriveSurvivalGame(CONFIG, () => 0.0, ROUTE_JAPAN_DATA);
+  game.start();
+  assert(game.activeMission !== null, 'mission started on run start');
+  assert(game.activeMission.type === 'no_collision', 'first leg picked no_collision');
+  game.consumeEvents();
+
+  // Reach Kumamoto cleanly with gauges elevated -> expect -10% bonus
+  game.gauges = { toilet: 40, hunger: 35, sleepy: 25, fuel: 30 };
+  game.distance = 17.2;
+  game.update(0.01, 0);
+  let events = game.consumeEvents();
+  assert(game.missionClearCount === 1, 'missionClearCount increments on success');
+  assert(events.some((e) => e.type === 'mission_clear'), 'emits mission_clear');
+  assertClose(game.gauges.toilet, 40 - CONFIG.missionBonusGaugeRecover, 0.5, 'bonus reduces gauges');
+
+  // Now test failure has NO penalty
+  const prevMission = game.activeMission;
+  assert(prevMission && prevMission.targetCity === '福岡', 'second leg targets Fukuoka');
+  if (prevMission.type === 'no_collision') {
+    game.applyCollision();
+  } else {
+    game.gauges.toilet = CONFIG.warnThreshold + 2;
+    game.gauges.fuel = CONFIG.missionFuelReserveMaxGauge + 5;
+  }
+  const fuelBeforeArrival = game.gauges.fuel;
+  game.distance = 28.2;
+  game.update(0.01, 0);
+  events = game.consumeEvents();
+  assert(game.missionClearCount === 1, 'failed mission does not increment clear count');
+  assert(events.some((e) => e.type === 'mission_fail'), 'emits mission_fail');
+  assert(game.gauges.fuel < fuelBeforeArrival + 0.5, 'zero gauge penalty on mission fail');
+});
+
+test('goalReached grants Priority 0 title and result/share reflect location, meibutsu, and missions', () => {
   const goalOverridesAll = evaluateTitleAndMessage({
-    distance: 105.0,
+    distance: 260.0,
     collisionCount: 0,
     stopCount: 10,
     gameOverKey: 'fuel',
@@ -477,11 +548,12 @@ test('goalReached grants Priority 0 title and result/share reflect location and 
     'goal title overrides無傷ドライバー and 休憩の達人'
   );
 
-  // Mid-route Hiroshima result
-  const midGame = new DriveSurvivalGame(CONFIG, () => 0.5, routeData);
+  // Mid-route Hiroshima result (57km -> 201km remaining)
+  const midGame = new DriveSurvivalGame(CONFIG, () => 0.5, ROUTE_JAPAN_DATA);
   midGame.start();
-  midGame.distance = 5.7;
+  midGame.distance = 57.0;
   midGame.gauges.fuel = 99.9;
+  midGame.missionClearCount = 2;
   midGame.collectedMeibutsu.push({
     order: 4,
     city: '広島',
@@ -492,19 +564,20 @@ test('goalReached grants Priority 0 title and result/share reflect location and 
   midGame.update(1.0, 0);
   const midSummary = midGame.getResultSummary();
   assert(
-    midSummary.route.locationText === '広島で力尽きた…（縦断まであと2010km）',
+    midSummary.route.locationText === '広島で力尽きた…（縦断まであと201km）',
     `expected Hiroshima location summary, got: ${midSummary.route.locationText}`
   );
   assert(
     midSummary.shareText.includes('到達：広島') &&
-      midSummary.shareText.includes('名物：1/20個'),
-    'shareText includes reached city and meibutsu count'
+      midSummary.shareText.includes('名物：1/20個') &&
+      midSummary.shareText.includes('🎯達成：2'),
+    'shareText includes reached city, meibutsu count, and mission clear count'
   );
 
-  // Goal reached result
-  const goalGame = new DriveSurvivalGame(CONFIG, () => 0.5, routeData);
+  // Goal reached result (258 display km)
+  const goalGame = new DriveSurvivalGame(CONFIG, () => 0.5, ROUTE_JAPAN_DATA);
   goalGame.start();
-  goalGame.distance = 26.0;
+  goalGame.distance = 259.0;
   goalGame.update(0.05, 0);
   goalGame.state = 'gameover';
   goalGame.gameOverKey = 'sleepy';

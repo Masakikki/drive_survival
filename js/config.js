@@ -10,19 +10,24 @@ export const CONFIG = {
   shareHashtag: '#がまんドライブ',
   shareSubHashtag: '#ブラウザゲーム',
 
-  // --- ゲージ・サバイバルバランス ---
-  speedKmPerSec: 2.0,
+  // --- 距離の物差し統一（単一換算：1表示km = 100ワールドm / 1ワールドm = 10表示m） ---
+  worldMetersPerDisplayKm: 100,
+
+  // --- ゲージ・サバイバルバランス（札幌258km完走 約7〜8分設計） ---
+  speedKmPerSec: 55 / 100, // scrollSpeed / worldMetersPerDisplayKm と完全一致 (0.55 km/s)
   gaugeMax: 100,
   cautionThreshold: 42,
   warnThreshold: 70,
   gaugeRates: {
-    toilet: 1.1,
-    hunger: 0.8,
-    sleepy: 0.6,
-    fuel: 0.9,
+    toilet: 0.52,
+    hunger: 0.38,
+    sleepy: 0.30,
+    fuel: 0.44,
   },
-  rampPerKm: 0.001,
+  rampPerKm: 0.0012,
   collisionGaugePenalty: 6,
+  missionBonusGaugeRecover: 10,
+  missionFuelReserveMaxGauge: 50,
 
   // --- 称号システム判定しきい値 ---
   titleRules: {
@@ -40,19 +45,19 @@ export const CONFIG = {
     ],
   },
 
-  // --- 施設出現・停車システム（実距離ベース + 4〜8秒間隔準拠） ---
-  facilityIntervalMin: 4, // 秒（scrollSpeed換算で120m）
-  facilityIntervalMax: 8, // 秒（scrollSpeed換算で240m）
-  facilityWindowSec: 2.3, // 停車可能ウィンドウの基準時間
+  // --- 施設出現・停車システム（単一換算・実距離統一ベース） ---
+  facilityIntervalMin: 5, // 秒（約2.75表示km）
+  facilityIntervalMax: 9, // 秒（約4.95表示km）
+  facilityWindowSec: 1.84, // 停車可能ウィンドウの基準時間 (101m / 55m/s)
   stopDurationSec: 3,
   facilityEnterFallbackSec: 1.0, // シーン無しテスト用フォールバック進入時間
   facilityExitSec: 0.9, // 建物前から右車線への合流所要時間
 
-  // 実距離判定（進入レーン開始 z=+68 〜 建物正面中心 z=-1.0 までのみ停車可能）
+  // 実距離判定（進入レーン開始 z=+100 = 1.0表示km 〜 建物正面中心 z=-1.0 までのみ停車可能）
   carHalfLength: 2.0,
-  facilitySpawnDist: 250,
-  facilityAdvanceSignOffset: 110, // 施設の何m手前に予告看板を置くか
-  facilityStopStartDist: 68, // 進入レーン入口 (z = +68) から停車可能
+  facilitySpawnDist: 260, // 2.6表示km手前で生成
+  facilityAdvanceSignOffset: 100, // 施設の100ワールドm（1.0表示km）手前に予告看板
+  facilityStopStartDist: 100, // 進入レーン入口 (z = +100 = 1.0表示km) から停車可能
   facilityStopEndDist: -1.0, // 建物正面を過ぎたら即停車不可
   facilityCullDist: -75,
 
@@ -65,7 +70,7 @@ export const CONFIG = {
       color: '#2e7d4f',
       accentColor: '#ffd166',
       parkOffsetX: 4.8,
-      buildingHalfZ: 10,
+      buildingHalfZ: 4.0, // 全長 8.0m（表示換算 80m相当）
     },
     {
       type: 'conv',
@@ -75,7 +80,7 @@ export const CONFIG = {
       color: '#1f7a8c',
       accentColor: '#ff7b39',
       parkOffsetX: 4.8,
-      buildingHalfZ: 6.5,
+      buildingHalfZ: 3.0, // 全長 6.0m（表示換算 60m相当）
     },
     {
       type: 'gas',
@@ -85,7 +90,7 @@ export const CONFIG = {
       color: '#c83e3b',
       accentColor: '#ffe066',
       parkOffsetX: 5.5,
-      buildingHalfZ: 8,
+      buildingHalfZ: 3.5, // 全長 7.0m（表示換算 70m相当）
     },
     {
       type: 'pa',
@@ -95,7 +100,7 @@ export const CONFIG = {
       color: '#3461a8',
       accentColor: '#9be0ff',
       parkOffsetX: 4.8,
-      buildingHalfZ: 6,
+      buildingHalfZ: 2.8, // 全長 5.6m（表示換算 56m相当）
     },
   ],
 
@@ -127,12 +132,12 @@ export const CONFIG = {
   roadFarZ: 280, // リボン奥端（視界距離短縮で負荷軽減）
   roadTileLength: 16, // 道路テクスチャの1リピート長（m）
 
-  scrollSpeed: 30, // 自車の進行速度（m/秒）
-  trafficSpeed: 12, // 他車の進行速度（m/秒）
+  scrollSpeed: 55, // 自車の進行速度（ワールドm/秒 = 0.55表示km/秒）
+  trafficSpeed: 28, // 他車の進行速度（ワールドm/秒、相対速度 27m/s）
   laneStepRepeatSec: 0.24, // 長押し時の連続車線変更間隔（秒）
 
   curveAmp: 7.0, // カーブ振幅
-  curveFreq: 0.006, // カーブ周波数
+  curveFreq: 0.0048, // カーブ周波数
 
   trafficIntervalMin: 1.4,
   trafficIntervalMax: 3.0,
@@ -165,20 +170,47 @@ export const CONFIG = {
   roadsideSpacing: 18,
   bgBuildingCount: 20,
   bgBuildingSpacing: 19,
-  bgFacilityClearance: 80, // 施設周囲はこの距離だけ右側の背景建物を非表示にする
-  roadsideFacilityClearance: 74, // 施設周囲はこの距離だけ右側の木/街灯を非表示にする
+  bgFacilityClearance: 105, // 施設周囲はこの距離だけ右側の背景建物を非表示にする
+  roadsideFacilityClearance: 102, // 施設周囲はこの距離だけ右側の木/街灯を非表示にする
 
   storageBestKey: 'drive_survival_best_km_v1',
   storageMuteKey: 'gaman_drive_muted_v1',
   storageMeibutsuKey: 'gaman_drive_meibutsu_v1',
 
   // --- ご当地・日本縦断ルート設定 ---
-  routeDataUrl: './route-japan.json',
   routeGoalTitle: '日本縦断制覇',
-  landmarkLateralOffset: 12.5,
-  landmarkAltLateralOffset: 17.5,
+  landmarkLateralOffset: 15.0,
+  landmarkAltLateralOffset: 19.5,
+  landmarkFarLateralOffset: 42.0,
+  landmarkSignOffset: 65, // ランドマーク手前の名前看板配置距離（ワールドm）
   routeSignLateralOffset: 2.6,
 };
+
+/**
+ * ワールド距離 (m) をゲーム内表示距離 (km) へ変換する（単一物差し）
+ */
+export function worldMetersToDisplayKm(worldMeters, config = CONFIG) {
+  return worldMeters / (config.worldMetersPerDisplayKm || 100);
+}
+
+/**
+ * ゲーム内表示距離 (km) をワールド距離 (m) へ変換する（単一物差し）
+ */
+export function displayKmToWorldMeters(displayKm, config = CONFIG) {
+  return displayKm * (config.worldMetersPerDisplayKm || 100);
+}
+
+/**
+ * 表示kmをUI・看板向けの読みやすい表記（1km未満はm、1km以上はkm）へ整形する
+ */
+export function formatDisplayDistance(displayKm) {
+  const safe = Math.max(0, Number(displayKm) || 0);
+  if (safe < 1.0) {
+    const meters = Math.round(safe * 100) * 10;
+    return `${meters}m`;
+  }
+  return `${safe.toFixed(1)}km`;
+}
 
 /**
  * ワールド奥行き Z に対する道路中心の横オフセット（X）を返す。

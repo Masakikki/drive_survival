@@ -30,12 +30,13 @@
     <main class="stage-wrap">
       <div id="threeContainer" aria-label="3Dドライブ画面（左右タップで車線変更）"></div>
 
-      <!-- 日本縦断ルートHUD -->
+      <!-- 日本縦断ルートHUD & 区間ミッション -->
       <div class="route-hud hidden" id="routeHud">
         <span class="route-city" id="routeCity">📍 鹿児島</span>
-        <span class="route-next" id="routeNext">熊本まで あと170km</span>
+        <span class="route-next" id="routeNext">熊本まで あと17km</span>
         <span class="route-mb" id="routeMeibutsu">🍱 0</span>
       </div>
+      <div class="mission-chip hidden" id="missionChip"></div>
 
       <!-- 接近・停車可能施設バナー -->
       <div class="facility-banner hidden" id="facilityBanner">
@@ -68,6 +69,7 @@
             4つの限界ゲージを管理して鹿児島→札幌を縦断せよ！<br />
             右車線からSA・PAに停車でご当地名物も収集
           </p>
+          <div class="route-load-status" id="routeLoadStatus"></div>
           <div class="title-best hidden" id="titleBestBox">
             BEST RECORD <strong id="titleBestDistance">0.0</strong> km
           </div>
@@ -104,9 +106,10 @@
           <div class="new-record hidden" id="newRecordBadge">🏆 NEW RECORD!</div>
 
           <div class="result-stats">
-            <div class="stat-pill">🅿 <strong id="resultStops">0</strong>回</div>
-            <div class="stat-pill">💥 <strong id="resultCollisions">0</strong>回</div>
-            <div class="stat-pill">🍱 <strong id="resultMeibutsu">0</strong>個</div>
+            <div class="stat-pill">🅿 停車 <strong id="resultStops">0</strong>回</div>
+            <div class="stat-pill">💥 衝突 <strong id="resultCollisions">0</strong>回</div>
+            <div class="stat-pill">🍱 名物 <strong id="resultMeibutsu">0</strong>個</div>
+            <div class="stat-pill">🎯 達成 <strong id="resultMissions">0</strong>回</div>
           </div>
 
           <button id="openCollectionResultBtn" type="button" class="collection-result-btn">

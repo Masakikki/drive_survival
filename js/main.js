@@ -1,8 +1,13 @@
-import { CONFIG } from './config.js';
+import {
+  CONFIG,
+  worldMetersToDisplayKm,
+  formatDisplayDistance,
+} from './config.js';
 import { DriveSurvivalGame } from './game.js';
 import { ThreeDriveScene } from './scene.js';
 import { SoundEngine } from './audio.js';
 import { JapanRoute } from './route.js';
+import { ROUTE_JAPAN_DATA } from './route-data.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -125,7 +130,7 @@ function renderCollectionModal() {
     row.innerHTML = `
       <div class="collection-item-meta">
         <div class="collection-item-city">${cp.order + 1}. ${cp.city}（${cp.prefecture}）</div>
-        <div class="collection-item-landmark">🏛 ${cp.landmark} / ${cp.cumulativeRealKm}km地点</div>
+        <div class="collection-item-landmark">🏛 ${cp.landmark} / ${cp.cumulativeDisplayKm}km地点</div>
       </div>
       <div class="collection-item-mb">${unlocked ? `🍱 ${cp.meibutsu}` : '？？？'}</div>
     `;
@@ -201,6 +206,9 @@ const domCache = {
   routeCity: '',
   routeNext: '',
   routeMb: '',
+  missionShown: null,
+  missionText: '',
+  missionClass: '',
   bannerMode: '',
   facilityTag: '',
   facilityTitle: '',
@@ -221,6 +229,7 @@ const elRouteHud = $('routeHud');
 const elRouteCity = $('routeCity');
 const elRouteNext = $('routeNext');
 const elRouteMb = $('routeMeibutsu');
+const elMissionChip = $('missionChip');
 const elBanner = $('facilityBanner');
 const elFacilityTag = $('facilityTag');
 const elFacilityTitle = $('facilityTitle');
@@ -315,12 +324,16 @@ function renderHUD() {
       domCache.routeCity = cityText;
       elRouteCity.textContent = cityText;
     }
+    const remLabel =
+      routeProg.displayKmToNext >= 1.0
+        ? `${Math.ceil(routeProg.displayKmToNext - 1e-6)}km`
+        : formatDisplayDistance(routeProg.displayKmToNext);
     const nextText = routeProg.goalReached
       ? '🏆 札幌ゴール！日本縦断制覇'
       : routeProg.inFerrySection && routeProg.nextCheckpoint
-        ? `⛴ フェリー → ${routeProg.nextCheckpoint.city} あと${routeProg.realKmToNext}km`
+        ? `⛴ フェリー → ${routeProg.nextCheckpoint.city} あと${remLabel}`
         : routeProg.nextCheckpoint
-          ? `${routeProg.nextCheckpoint.city}まで あと${routeProg.realKmToNext}km`
+          ? `${routeProg.nextCheckpoint.city}まで あと${remLabel}`
           : '';
     if (domCache.routeNext !== nextText) {
       domCache.routeNext = nextText;
@@ -330,6 +343,37 @@ function renderHUD() {
     if (domCache.routeMb !== mbText) {
       domCache.routeMb = mbText;
       elRouteMb.textContent = mbText;
+    }
+  }
+
+  const mission = game.activeMission;
+  const showMission = Boolean(
+    mission && (game.state === 'driving' || game.state === 'stopped')
+  );
+  if (domCache.missionShown !== showMission) {
+    domCache.missionShown = showMission;
+    elMissionChip?.classList.toggle('hidden', !showMission);
+  }
+  if (showMission && elMissionChip) {
+    const mCls =
+      mission.status === 'achieved'
+        ? 'mission-chip achieved'
+        : mission.status === 'failed'
+          ? 'mission-chip failed'
+          : 'mission-chip';
+    if (domCache.missionClass !== mCls) {
+      domCache.missionClass = mCls;
+      elMissionChip.className = mCls;
+    }
+    const mTxt =
+      mission.status === 'achieved'
+        ? `✅ 達成見込: ${mission.label}`
+        : mission.status === 'failed'
+          ? `— ミッション終了: ${mission.label}`
+          : `🎯 ミッション: ${mission.label}`;
+    if (domCache.missionText !== mTxt) {
+      domCache.missionText = mTxt;
+      elMissionChip.textContent = mTxt;
     }
   }
 
@@ -441,11 +485,11 @@ function renderHUD() {
       domCache.facilityRecover = rec;
       elFacilityRecover.textContent = rec;
     }
-    const distToStop = Math.max(
+    const distToStopWorld = Math.max(
       1,
-      Math.round(game.facilityDistance - CONFIG.facilityStopStartDist)
+      game.facilityDistance - CONFIG.facilityStopStartDist
     );
-    const cd = `あと${distToStop}m`;
+    const cd = `あと${formatDisplayDistance(worldMetersToDisplayKm(distToStopWorld, CONFIG))}`;
     if (domCache.facilityCountdown !== cd) {
       domCache.facilityCountdown = cd;
       elFacilityCountdown.textContent = cd;
@@ -513,6 +557,7 @@ function renderHUD() {
       $('resultStops').textContent = String(summary.stopCount);
       $('resultCollisions').textContent = String(summary.collisionCount);
       $('resultMeibutsu').textContent = String(summary.route?.meibutsuCount ?? 0);
+      $('resultMissions').textContent = String(summary.missionClearCount ?? 0);
       syncCollectionCounts();
       $('shareXBtn').href = `https://twitter.com/intent/tweet?text=${encodeURIComponent(summary.shareText)}`;
 
@@ -565,6 +610,8 @@ function processRouteEvents() {
   for (const ev of events) {
     if (ev.type === 'prefecture_enter') {
       showRouteNotice(`🚩 ${game.route.formatPrefectureEnter(ev.prefecture)}（${ev.checkpoint.city}）`, 2400);
+    } else if (ev.type === 'landmark_approach') {
+      showRouteNotice(`🏛 ${game.route.formatLandmarkBoard(ev.checkpoint)}`, 2200);
     } else if (ev.type === 'ferry_enter') {
       showRouteNotice('⛴ 津軽海峡フェリーで北海道へ！', 3200);
       sound.playFacilityApproach();
@@ -576,6 +623,9 @@ function processRouteEvents() {
       syncCollectionCounts();
       sound.playMeibutsuJingle();
       showToast(`🍱 ご当地名物「${ev.checkpoint.meibutsu}」を入手！`, 2600);
+    } else if (ev.type === 'mission_clear') {
+      sound.playMeibutsuJingle();
+      showToast(`🎯 ミッション達成！全ゲージ -${ev.bonusRecover}%`, 2500);
     } else if (ev.type === 'goal_reach') {
       sound.playGoalFanfare();
       showRouteNotice(`🎉 ${ev.checkpoint.city}ゴール！日本縦断制覇！`, 4200);
@@ -663,20 +713,24 @@ $('openCollectionTitleBtn')?.addEventListener('click', openCollectionModal);
 $('openCollectionResultBtn')?.addEventListener('click', openCollectionModal);
 $('closeCollectionBtn')?.addEventListener('click', closeCollectionModal);
 
-fetch(CONFIG.routeDataUrl)
-  .then((res) =>
-    res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))
-  )
-  .then((data) => {
-    const route = new JapanRoute(data);
-    game.setRouteData(route);
-    scene.setRoute(route);
-    syncCollectionCounts();
-    renderHUD();
-  })
-  .catch((err) => {
-    console.warn('Failed to load route-japan.json:', err);
-  });
+try {
+  const route = new JapanRoute(ROUTE_JAPAN_DATA);
+  game.setRouteData(route);
+  scene.setRoute(route);
+  syncCollectionCounts();
+  const statusEl = $('routeLoadStatus');
+  if (statusEl) {
+    statusEl.textContent = `🗺 鹿児島 → 札幌（全${route.totalCheckpoints}地点・${route.goalDisplayKm}km）`;
+  }
+  renderHUD();
+} catch (err) {
+  console.error('Failed to initialize JapanRoute:', err);
+  const statusEl = $('routeLoadStatus');
+  if (statusEl) {
+    statusEl.textContent = `⚠ ルート読込エラー: ${err?.message || err}`;
+    statusEl.classList.add('error');
+  }
+}
 
 container.addEventListener('pointerdown', (e) => {
   if (game.state !== 'driving') return;

@@ -1,4 +1,9 @@
 import * as THREE from 'three';
+import {
+  CONFIG,
+  worldMetersToDisplayKm,
+  formatDisplayDistance,
+} from './config.js';
 
 const _mat4 = new THREE.Matrix4();
 const _quat = new THREE.Quaternion();
@@ -235,7 +240,7 @@ export function createContactShadowTexture() {
 /**
  * 施設の看板テクスチャ
  */
-export function createFacilitySignTexture(facility, isAdvance = false) {
+export function createFacilitySignTexture(facility, isAdvance = false, config = CONFIG) {
   const canvas = document.createElement('canvas');
   canvas.width = 256;
   canvas.height = isAdvance ? 160 : 180;
@@ -254,6 +259,9 @@ export function createFacilitySignTexture(facility, isAdvance = false) {
   ctx.fillStyle = '#ffffff';
 
   if (isAdvance) {
+    const advLabel = formatDisplayDistance(
+      worldMetersToDisplayKm(config.facilityAdvanceSignOffset || 100, config)
+    );
     ctx.font = 'bold 22px system-ui, -apple-system, sans-serif';
     ctx.fillText('この先 右側路肩へ', 128, 46);
 
@@ -262,7 +270,7 @@ export function createFacilitySignTexture(facility, isAdvance = false) {
 
     ctx.font = 'bold 21px system-ui, -apple-system, sans-serif';
     ctx.fillStyle = '#ffe58f';
-    ctx.fillText(`${facility.name} 100m先 ▶`, 128, 130);
+    ctx.fillText(`${facility.name} ${advLabel}先 ▶`, 128, 130);
   } else {
     ctx.font = 'bold 56px system-ui, -apple-system, sans-serif';
     ctx.fillText(facility.short, 128, 82);
@@ -600,9 +608,9 @@ export function createTrafficArchetypeGeometries(kind, carWidth = 1.68) {
  * 施設タイプごとの3D建物コンプレックス（2ドローコール: 結合済み建物+舗装 / 看板面）
  * 建物の奥端で停車エリア・舗装を完全に打ち切り、通り過ぎ後に止まれそうな場所が残らないようにする。
  */
-export function createFacilityComplex(facility, cache) {
+export function createFacilityComplex(facility, cache, config = CONFIG) {
   const parkX = facility.parkOffsetX || 4.8;
-  const halfZ = facility.buildingHalfZ || 6;
+  const halfZ = facility.buildingHalfZ || 3.5;
   const apronCol = 0x525a63;
   const whiteLine = 0xf1f5f9;
   const bayYellow = 0xffd166;
@@ -616,29 +624,29 @@ export function createFacilityComplex(facility, cache) {
   const apronLen = apronFront - apronBack;
   const apronCenterZ = (apronFront + apronBack) / 2;
 
-  // 進入レーンは z = +68（停車可能開始位置）からエプロン手前まで
-  const approachStart = 68;
-  const approachLen = approachStart - apronFront;
+  // 進入レーンは config.facilityStopStartDist（統一物差し 1.0表示km = 100m）からエプロン手前まで
+  const approachStart = config.facilityStopStartDist || 100;
+  const approachLen = Math.max(2, approachStart - apronFront);
   const approachCenterZ = (approachStart + apronFront) / 2;
 
   const parts = [
     { geo: new THREE.BoxGeometry(15, 0.08, apronLen), x: 7.5, y: 0.01, z: apronCenterZ, color: apronCol },
     { geo: new THREE.BoxGeometry(5.5, 0.08, approachLen), x: 2.75, y: 0.01, z: approachCenterZ, color: apronCol },
-    // 進入ゾーンガイドライン（z = +68 から建物正面停止枠 z = 0 まで）
-    { geo: new THREE.PlaneGeometry(0.28, 68), x: 0.35, y: 0.06, z: 34, rx: -Math.PI / 2, color: 0x7ae582 },
+    // 進入ゾーンガイドライン（z = +approachStart から建物正面停止枠 z = 0 まで）
+    { geo: new THREE.PlaneGeometry(0.28, approachStart), x: 0.35, y: 0.06, z: approachStart / 2, rx: -Math.PI / 2, color: 0x7ae582 },
     // 建物奥端の終了縁石バー（これより先には停車不可）
     { geo: new THREE.BoxGeometry(14.5, 0.14, 0.55), x: 7.5, y: 0.07, z: apronBack + 0.3, color: 0xd93834 },
     // 建物正面(z = 0)の黄色い停止枠
-    { geo: new THREE.PlaneGeometry(2.8, 0.2), x: parkX, y: 0.068, z: -2.4, rx: -Math.PI / 2, color: bayYellow },
-    { geo: new THREE.PlaneGeometry(2.8, 0.2), x: parkX, y: 0.068, z: 2.4, rx: -Math.PI / 2, color: bayYellow },
-    { geo: new THREE.PlaneGeometry(0.2, 5.0), x: parkX + 1.4, y: 0.068, rx: -Math.PI / 2, color: bayYellow },
+    { geo: new THREE.PlaneGeometry(2.8, 0.2), x: parkX, y: 0.068, z: -2.1, rx: -Math.PI / 2, color: bayYellow },
+    { geo: new THREE.PlaneGeometry(2.8, 0.2), x: parkX, y: 0.068, z: 2.1, rx: -Math.PI / 2, color: bayYellow },
+    { geo: new THREE.PlaneGeometry(0.2, 4.4), x: parkX + 1.4, y: 0.068, rx: -Math.PI / 2, color: bayYellow },
     // パイロン看板支柱＆板
     { geo: new THREE.CylinderGeometry(0.18, 0.22, 6.6, 8), x: 2.2, y: 3.3, z: halfZ + 1.5, color: poleCol },
     { geo: new THREE.BoxGeometry(4.2, 2.9, 0.28), x: 2.2, y: 6.5, z: halfZ + 1.5, color: 0xffffff },
   ];
 
   // 駐車マス白線は建物長さに合わせた範囲内のみに配置
-  for (let lz = -(halfZ - 2); lz <= halfZ - 1; lz += 5.5) {
+  for (let lz = -(halfZ - 0.8); lz <= halfZ - 0.5; lz += 2.6) {
     parts.push({
       geo: new THREE.PlaneGeometry(3.4, 0.14),
       x: 4.8,
@@ -659,59 +667,61 @@ export function createFacilityComplex(facility, cache) {
     color: 0xf5d25d,
   });
 
+  const depth = halfZ * 2;
   if (facility.type === 'sa') {
     parts.push(
-      { geo: new THREE.BoxGeometry(7.2, 4.4, 20), x: 11.6, y: 2.2, color: wallCol },
-      { geo: new THREE.BoxGeometry(8.2, 1.1, 21), x: 11.6, y: 4.8, color: 0x2e7d4f },
-      { geo: new THREE.BoxGeometry(0.2, 2.4, 14), x: 7.95, y: 1.4, color: glassCol },
-      { geo: new THREE.BoxGeometry(2.6, 0.25, 12), x: 6.8, y: 3.1, color: 0xffd166 },
-      { geo: new THREE.BoxGeometry(0.28, 2.5, 0.22), x: 7.92, y: 1.4, z: -2.2, color: poleCol },
-      { geo: new THREE.BoxGeometry(0.28, 2.5, 0.22), x: 7.92, y: 1.4, z: 2.2, color: poleCol },
-      { geo: new THREE.BoxGeometry(2.2, 0.7, 3.2), x: 11.6, y: 5.7, z: -4.0, color: 0x94a3b8 }
+      { geo: new THREE.BoxGeometry(7.2, 4.4, depth), x: 11.6, y: 2.2, color: wallCol },
+      { geo: new THREE.BoxGeometry(8.2, 1.1, depth + 0.9), x: 11.6, y: 4.8, color: 0x2e7d4f },
+      { geo: new THREE.BoxGeometry(0.2, 2.4, depth * 0.72), x: 7.95, y: 1.4, color: glassCol },
+      { geo: new THREE.BoxGeometry(2.6, 0.25, depth * 0.65), x: 6.8, y: 3.1, color: 0xffd166 },
+      { geo: new THREE.BoxGeometry(0.28, 2.5, 0.22), x: 7.92, y: 1.4, z: -1.4, color: poleCol },
+      { geo: new THREE.BoxGeometry(0.28, 2.5, 0.22), x: 7.92, y: 1.4, z: 1.4, color: poleCol },
+      { geo: new THREE.BoxGeometry(2.2, 0.7, 2.2), x: 11.6, y: 5.7, z: -1.6, color: 0x94a3b8 }
     );
   } else if (facility.type === 'conv') {
     parts.push(
-      { geo: new THREE.BoxGeometry(6.0, 3.6, 13), x: 11.0, y: 1.8, color: wallCol },
-      { geo: new THREE.BoxGeometry(6.3, 0.28, 13.3), x: 11.0, y: 3.75, color: 0xff7b39 },
-      { geo: new THREE.BoxGeometry(6.3, 0.28, 13.3), x: 11.0, y: 4.03, color: 0x24a168 },
-      { geo: new THREE.BoxGeometry(6.3, 0.28, 13.3), x: 11.0, y: 4.31, color: 0x1f7a8c },
-      { geo: new THREE.BoxGeometry(0.18, 2.3, 9.6), x: 7.95, y: 1.3, color: glassCol },
-      { geo: new THREE.BoxGeometry(0.24, 2.3, 0.2), x: 7.92, y: 1.3, z: -1.6, color: poleCol },
-      { geo: new THREE.BoxGeometry(0.24, 2.3, 0.2), x: 7.92, y: 1.3, z: 1.6, color: poleCol }
+      { geo: new THREE.BoxGeometry(6.0, 3.6, depth), x: 11.0, y: 1.8, color: wallCol },
+      { geo: new THREE.BoxGeometry(6.3, 0.28, depth + 0.3), x: 11.0, y: 3.75, color: 0xff7b39 },
+      { geo: new THREE.BoxGeometry(6.3, 0.28, depth + 0.3), x: 11.0, y: 4.03, color: 0x24a168 },
+      { geo: new THREE.BoxGeometry(6.3, 0.28, depth + 0.3), x: 11.0, y: 4.31, color: 0x1f7a8c },
+      { geo: new THREE.BoxGeometry(0.18, 2.3, depth * 0.72), x: 7.95, y: 1.3, color: glassCol },
+      { geo: new THREE.BoxGeometry(0.24, 2.3, 0.2), x: 7.92, y: 1.3, z: -1.1, color: poleCol },
+      { geo: new THREE.BoxGeometry(0.24, 2.3, 0.2), x: 7.92, y: 1.3, z: 1.1, color: poleCol }
     );
   } else if (facility.type === 'gas') {
     parts.push(
-      { geo: new THREE.BoxGeometry(8.4, 0.85, 16), x: 7.8, y: 4.7, color: 0xd93834 },
-      { geo: new THREE.BoxGeometry(8.5, 0.22, 16.1), x: 7.8, y: 4.2, color: wallCol },
-      { geo: new THREE.BoxGeometry(3.8, 3.2, 8.5), x: 13.2, y: 1.6, color: wallCol },
-      { geo: new THREE.BoxGeometry(0.18, 1.8, 6.2), x: 11.25, y: 1.3, color: glassCol }
+      { geo: new THREE.BoxGeometry(8.4, 0.85, depth), x: 7.8, y: 4.7, color: 0xd93834 },
+      { geo: new THREE.BoxGeometry(8.5, 0.22, depth + 0.1), x: 7.8, y: 4.2, color: wallCol },
+      { geo: new THREE.BoxGeometry(3.8, 3.2, depth * 0.65), x: 13.2, y: 1.6, color: wallCol },
+      { geo: new THREE.BoxGeometry(0.18, 1.8, depth * 0.5), x: 11.25, y: 1.3, color: glassCol }
     );
+    const pOffset = halfZ * 0.65;
     for (const [px, pz] of [
-      [4.5, -5.5],
-      [4.5, 5.5],
-      [11.0, -5.5],
-      [11.0, 5.5],
+      [4.5, -pOffset],
+      [4.5, pOffset],
+      [11.0, -pOffset],
+      [11.0, pOffset],
     ]) {
       parts.push({ geo: new THREE.BoxGeometry(0.45, 4.2, 0.45), x: px, y: 2.1, z: pz, color: 0xe2e8f0 });
     }
-    for (const pz of [-4.2, 0, 4.2]) {
-      parts.push({ geo: new THREE.BoxGeometry(0.7, 1.5, 0.9), x: 7.8, y: 0.8, z: pz, color: 0xffffff });
-      parts.push({ geo: new THREE.BoxGeometry(0.74, 0.35, 0.94), x: 7.8, y: 1.72, z: pz, color: 0xd93834 });
+    for (const pz of [-halfZ * 0.48, 0, halfZ * 0.48]) {
+      parts.push({ geo: new THREE.BoxGeometry(0.7, 1.5, 0.85), x: 7.8, y: 0.8, z: pz, color: 0xffffff });
+      parts.push({ geo: new THREE.BoxGeometry(0.74, 0.35, 0.89), x: 7.8, y: 1.72, z: pz, color: 0xd93834 });
     }
   } else {
     parts.push(
-      { geo: new THREE.BoxGeometry(5.6, 3.4, 12), x: 10.8, y: 1.7, color: wallCol },
+      { geo: new THREE.BoxGeometry(5.6, 3.4, depth), x: 10.8, y: 1.7, color: wallCol },
       {
-        geo: new THREE.ConeGeometry(7.2, 1.8, 4),
+        geo: new THREE.ConeGeometry(4.2, 1.7, 4),
         x: 10.8,
-        y: 4.3,
+        y: 4.25,
         ry: Math.PI / 4,
-        sx: 0.75,
-        sz: 1.45,
+        sx: 1.0,
+        sz: Math.max(0.85, depth / 5.4),
         color: 0x3461a8,
       },
-      { geo: new THREE.BoxGeometry(0.18, 2.0, 7.0), x: 7.95, y: 1.2, color: glassCol },
-      { geo: new THREE.BoxGeometry(0.65, 1.8, 1.0), x: 7.95, y: 0.9, z: 4.2, color: 0x2563eb }
+      { geo: new THREE.BoxGeometry(0.18, 2.0, depth * 0.62), x: 7.95, y: 1.2, color: glassCol },
+      { geo: new THREE.BoxGeometry(0.65, 1.8, 0.9), x: 7.95, y: 0.9, z: halfZ * 0.68, color: 0x2563eb }
     );
   }
 
@@ -726,7 +736,7 @@ export function createFacilityComplex(facility, cache) {
 
   const signFace = new THREE.Mesh(
     new THREE.PlaneGeometry(4.0, 2.7),
-    new THREE.MeshBasicMaterial({ map: createFacilitySignTexture(facility, false) })
+    new THREE.MeshBasicMaterial({ map: createFacilitySignTexture(facility, false, config) })
   );
   signFace.position.set(2.2, 6.5, halfZ + 1.66);
   group.add(signFace);
@@ -737,7 +747,7 @@ export function createFacilityComplex(facility, cache) {
 /**
  * 施設の手前予告看板（2ドローコール: 結合済み支柱+枠 / 看板面）
  */
-export function createAdvanceSign(facility, cache) {
+export function createAdvanceSign(facility, cache, config = CONFIG) {
   const parts = [
     { geo: new THREE.CylinderGeometry(0.1, 0.1, 4.5, 6), x: 1.2, y: 2.25, color: 0xb8c2cc },
     { geo: new THREE.CylinderGeometry(0.1, 0.1, 4.5, 6), x: 3.6, y: 2.25, color: 0xb8c2cc },
@@ -749,7 +759,7 @@ export function createAdvanceSign(facility, cache) {
 
   const face = new THREE.Mesh(
     new THREE.PlaneGeometry(4.2, 2.4),
-    new THREE.MeshBasicMaterial({ map: createFacilitySignTexture(facility, true) })
+    new THREE.MeshBasicMaterial({ map: createFacilitySignTexture(facility, true, config) })
   );
   face.position.set(2.4, 4.4, 0.12);
   group.add(face);
@@ -863,119 +873,209 @@ export function createCloudsGeometry() {
 }
 
 /**
- * チェックポイントごとのご当地ランドマークを6種の軽量3Dアーキタイプへ分類する
+ * 各チェックポイントの造形メモ (landmarkModel) に基づいた専用3Dジオメトリを生成する
  */
-export function classifyLandmarkArchetype(checkpoint) {
+export function createLandmarkGeometryForCheckpoint(checkpoint) {
   const name = checkpoint?.landmark || '';
-  if (/山|桜島/.test(name)) {
-    return { archetype: 'volcano', scale: name === '富士山' ? 1.25 : 1.0 };
+
+  const buildCastle = (wallCol, roofCol, accentCol = 0x737980, scaleMul = 1.0, goldShachi = false) => {
+    const s = scaleMul;
+    const parts = [
+      { geo: new THREE.CylinderGeometry(6.2 * s, 8.2 * s, 3.8 * s, 4), y: 1.9 * s, ry: Math.PI / 4, color: accentCol },
+      { geo: new THREE.BoxGeometry(7.2 * s, 3.0 * s, 7.2 * s), y: 5.2 * s, color: wallCol },
+      { geo: new THREE.ConeGeometry(6.5 * s, 1.5 * s, 4), y: 7.4 * s, ry: Math.PI / 4, color: roofCol },
+      { geo: new THREE.BoxGeometry(5.0 * s, 2.4 * s, 5.0 * s), y: 8.9 * s, color: wallCol },
+      { geo: new THREE.ConeGeometry(4.6 * s, 1.3 * s, 4), y: 10.7 * s, ry: Math.PI / 4, color: roofCol },
+      { geo: new THREE.BoxGeometry(3.1 * s, 2.0 * s, 3.1 * s), y: 12.1 * s, color: wallCol },
+      { geo: new THREE.ConeGeometry(3.2 * s, 1.6 * s, 4), y: 13.8 * s, ry: Math.PI / 4, color: roofCol },
+    ];
+    if (goldShachi) {
+      parts.push(
+        { geo: new THREE.BoxGeometry(0.42 * s, 1.15 * s, 0.42 * s), x: -0.75 * s, y: 14.8 * s, color: 0xfacc15 },
+        { geo: new THREE.BoxGeometry(0.42 * s, 1.15 * s, 0.42 * s), x: 0.75 * s, y: 14.8 * s, color: 0xfacc15 }
+      );
+    } else {
+      parts.push({ geo: new THREE.BoxGeometry(0.4 * s, 0.9 * s, 0.4 * s), y: 14.7 * s, color: 0xf4c430 });
+    }
+    return mergePartsToGeometry(parts, true);
+  };
+
+  if (name === '桜島') {
+    return mergePartsToGeometry(
+      [
+        { geo: new THREE.PlaneGeometry(34, 24), x: -2, y: 0.08, rx: -Math.PI / 2, color: 0x2b6cb0 },
+        { geo: new THREE.ConeGeometry(16, 13.5, 9), y: 6.75, color: 0x3b424c },
+        { geo: new THREE.ConeGeometry(7.5, 4.5, 8), y: 11.4, color: 0x525a65 },
+        { geo: new THREE.DodecahedronGeometry(2.8, 0), x: 0.4, y: 15.6, color: 0xd8e0e8 },
+        { geo: new THREE.DodecahedronGeometry(3.6, 0), x: 2.2, y: 18.6, z: -1.0, color: 0xe6edf4 },
+      ],
+      true
+    );
   }
-  if (/城/.test(name)) {
-    return { archetype: 'castle', scale: 1.0 };
+  if (name === '熊本城') return buildCastle(0x1f242b, 0x2d353e, 0x6f757c, 1.05, false);
+  if (name === '岡山城') return buildCastle(0x1a1d22, 0x252a32, 0x666c74, 1.0, true);
+  if (name === '姫路城') return buildCastle(0xf8fafc, 0x334155, 0x828890, 1.28, false);
+  if (name === '大阪城') return buildCastle(0xf1f5f9, 0x238662, 0x767c84, 1.1, true);
+  if (name === '名古屋城') return buildCastle(0xf1f5f9, 0x2a946e, 0x757b82, 1.12, true);
+  if (name === '青葉城') {
+    return mergePartsToGeometry(
+      [
+        { geo: new THREE.BoxGeometry(13.5, 5.2, 11.5), y: 2.6, color: 0x5f6b5a },
+        { geo: new THREE.CylinderGeometry(4.8, 6.2, 2.8, 4), y: 6.4, ry: Math.PI / 4, color: 0x7c828a },
+        { geo: new THREE.BoxGeometry(4.8, 2.8, 4.8), y: 9.0, color: 0xf1f5f9 },
+        { geo: new THREE.ConeGeometry(4.4, 1.5, 4), y: 11.0, ry: Math.PI / 4, color: 0x2d3748 },
+        { geo: new THREE.BoxGeometry(0.9, 1.8, 1.6), x: 3.8, y: 6.1, z: 1.5, color: 0x2b3137 },
+      ],
+      true
+    );
   }
-  if (/タワー|スカイツリー/.test(name)) {
-    return { archetype: 'tower', scale: name === 'スカイツリー' ? 1.2 : 1.0 };
+  if (name === '福岡タワー') {
+    return mergePartsToGeometry(
+      [
+        { geo: new THREE.CylinderGeometry(1.1, 3.2, 21, 3), y: 10.5, color: 0xc8d8e8 },
+        { geo: new THREE.CylinderGeometry(1.55, 1.8, 1.8, 3), y: 15.8, color: 0x4ca6d6 },
+        { geo: new THREE.CylinderGeometry(0.16, 0.4, 5.0, 6), y: 23.0, color: 0xe63946 },
+      ],
+      true
+    );
   }
-  if (/五重塔|東照宮|後楽園|ねぶた/.test(name)) {
-    return { archetype: 'shrine', scale: 1.0 };
+  if (name === '関門橋') {
+    return mergePartsToGeometry(
+      [
+        { geo: new THREE.PlaneGeometry(24, 32), y: 0.08, rx: -Math.PI / 2, color: 0x2574a9 },
+        { geo: new THREE.BoxGeometry(1.1, 14.5, 1.2), x: -2.8, y: 7.25, z: -5.0, color: 0xd0d8e0 },
+        { geo: new THREE.BoxGeometry(1.1, 14.5, 1.2), x: 2.8, y: 7.25, z: -5.0, color: 0xd0d8e0 },
+        { geo: new THREE.BoxGeometry(6.6, 1.0, 1.0), y: 11.8, z: -5.0, color: 0xd0d8e0 },
+        { geo: new THREE.BoxGeometry(1.1, 14.5, 1.2), x: -2.8, y: 7.25, z: 5.0, color: 0xd0d8e0 },
+        { geo: new THREE.BoxGeometry(1.1, 14.5, 1.2), x: 2.8, y: 7.25, z: 5.0, color: 0xd0d8e0 },
+        { geo: new THREE.BoxGeometry(6.6, 1.0, 1.0), y: 11.8, z: 5.0, color: 0xd0d8e0 },
+        { geo: new THREE.BoxGeometry(6.0, 0.9, 22.0), y: 5.0, color: 0x475569 },
+        { geo: new THREE.BoxGeometry(0.24, 0.24, 19.0), x: -2.6, y: 10.0, color: 0xe2e8f0 },
+        { geo: new THREE.BoxGeometry(0.24, 0.24, 19.0), x: 2.6, y: 10.0, color: 0xe2e8f0 },
+      ],
+      true
+    );
   }
-  if (/橋/.test(name)) {
-    return { archetype: 'bridge', scale: 1.0 };
+  if (name === '原爆ドーム') {
+    return mergePartsToGeometry(
+      [
+        { geo: new THREE.BoxGeometry(8.6, 5.2, 6.2), y: 2.6, color: 0xc29b82 },
+        { geo: new THREE.CylinderGeometry(2.6, 2.7, 2.2, 10), y: 6.2, color: 0xc9ab95 },
+        { geo: new THREE.SphereGeometry(2.55, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2), y: 7.3, color: 0x4ca896 },
+      ],
+      true
+    );
   }
-  return { archetype: 'monument', scale: 1.0 };
+  if (name === '五重塔') {
+    const parts = [{ geo: new THREE.BoxGeometry(6.2, 0.9, 6.2), y: 0.45, color: 0x7c828a }];
+    for (let floor = 0; floor < 5; floor++) {
+      const w = 3.8 - floor * 0.45;
+      const rw = w + 1.8;
+      const baseY = 1.6 + floor * 2.55;
+      parts.push({ geo: new THREE.BoxGeometry(w, 1.55, w), y: baseY, color: 0xc93b2b });
+      parts.push({ geo: new THREE.ConeGeometry(rw * 0.78, 0.9, 4), y: baseY + 1.15, ry: Math.PI / 4, color: 0x262b31 });
+    }
+    parts.push({ geo: new THREE.CylinderGeometry(0.14, 0.26, 3.2, 6), y: 15.2, color: 0xf4c430 });
+    return mergePartsToGeometry(parts, true);
+  }
+  if (name === '富士山') {
+    return mergePartsToGeometry(
+      [
+        { geo: new THREE.ConeGeometry(28, 22, 12), y: 11, color: 0x3b4d63 },
+        { geo: new THREE.ConeGeometry(13.2, 9.5, 12), y: 17.3, color: 0xf8fafc },
+      ],
+      true
+    );
+  }
+  if (name === 'ランドマークタワー') {
+    return mergePartsToGeometry(
+      [
+        { geo: new THREE.BoxGeometry(7.2, 6.0, 7.2), y: 3.0, color: 0x64748b },
+        { geo: new THREE.BoxGeometry(5.6, 12.0, 5.6), y: 12.0, color: 0x94a3b8 },
+        { geo: new THREE.BoxGeometry(4.2, 7.0, 4.2), y: 21.5, color: 0xbcd0e2 },
+        { geo: new THREE.BoxGeometry(2.6, 2.2, 2.6), y: 26.1, color: 0x38bdf8 },
+      ],
+      true
+    );
+  }
+  if (name === 'スカイツリー') {
+    return mergePartsToGeometry(
+      [
+        { geo: new THREE.CylinderGeometry(1.6, 3.2, 6.0, 6), y: 3.0, color: 0x8ea4ba },
+        { geo: new THREE.CylinderGeometry(0.85, 1.6, 15.0, 6), y: 13.5, color: 0xdde7f2 },
+        { geo: new THREE.CylinderGeometry(2.1, 1.9, 1.4, 8), y: 17.5, color: 0x38bdf8 },
+        { geo: new THREE.CylinderGeometry(1.5, 1.4, 1.0, 8), y: 21.6, color: 0x7dd3fc },
+        { geo: new THREE.CylinderGeometry(0.14, 0.36, 7.5, 6), y: 25.6, color: 0xe63946 },
+      ],
+      true
+    );
+  }
+  if (name === '日光東照宮') {
+    return mergePartsToGeometry(
+      [
+        { geo: new THREE.BoxGeometry(10.5, 0.9, 6.2), y: 0.45, color: 0x8b8f94 },
+        { geo: new THREE.BoxGeometry(7.8, 3.8, 3.6), y: 2.8, color: 0xd63826 },
+        { geo: new THREE.BoxGeometry(5.8, 2.2, 2.6), y: 6.4, color: 0xf8fafc },
+        { geo: new THREE.ConeGeometry(6.8, 2.0, 4), y: 5.1, ry: Math.PI / 4, sx: 1.25, sz: 0.72, color: 0x262b30 },
+        { geo: new THREE.ConeGeometry(5.4, 1.8, 4), y: 8.3, ry: Math.PI / 4, sx: 1.2, sz: 0.68, color: 0xf4c430 },
+      ],
+      true
+    );
+  }
+  if (name === '磐梯山') {
+    return mergePartsToGeometry(
+      [
+        { geo: new THREE.ConeGeometry(16, 11.5, 7), y: 5.75, color: 0x4b6b53 },
+        { geo: new THREE.ConeGeometry(10, 8.0, 7), x: -5.5, y: 4.0, z: 2.0, color: 0x5c7d64 },
+      ],
+      true
+    );
+  }
+  if (name === '岩手山') {
+    return mergePartsToGeometry(
+      [
+        { geo: new THREE.ConeGeometry(12.5, 16.5, 6), y: 8.25, color: 0x4e6073 },
+        { geo: new THREE.ConeGeometry(4.2, 5.2, 6), y: 14.0, color: 0xeaf1f7 },
+      ],
+      true
+    );
+  }
+  if (name === 'アスパム') {
+    return mergePartsToGeometry(
+      [
+        { geo: new THREE.ConeGeometry(5.5, 18.0, 3), y: 9.0, ry: Math.PI / 6, color: 0x5b7f9e },
+        { geo: new THREE.BoxGeometry(2.6, 5.2, 3.8), y: 2.6, color: 0x334155 },
+      ],
+      true
+    );
+  }
+  if (name === '五稜郭タワー') {
+    return mergePartsToGeometry(
+      [
+        { geo: new THREE.CylinderGeometry(8.5, 9.2, 0.7, 5), y: 0.35, color: 0x2b7cb3 },
+        { geo: new THREE.CylinderGeometry(6.2, 6.8, 1.1, 5), y: 0.75, color: 0x5a8c5a },
+        { geo: new THREE.CylinderGeometry(0.9, 1.5, 17.5, 5), y: 9.0, color: 0xcbd5e1 },
+        { geo: new THREE.CylinderGeometry(2.6, 2.2, 1.8, 5), y: 17.8, color: 0x38bdf8 },
+        { geo: new THREE.CylinderGeometry(0.15, 0.35, 3.5, 6), y: 20.2, color: 0xe63946 },
+      ],
+      true
+    );
+  }
+  // 札幌・時計台（デフォルト）
+  return mergePartsToGeometry(
+    [
+      { geo: new THREE.BoxGeometry(8.4, 4.4, 6.6), y: 2.2, color: 0xf8fafc },
+      { geo: new THREE.ConeGeometry(6.6, 2.2, 4), y: 5.5, ry: Math.PI / 4, sx: 1.05, sz: 0.9, color: 0xb83b3b },
+      { geo: new THREE.BoxGeometry(2.4, 4.0, 2.4), x: -1.8, y: 7.4, color: 0xf8fafc },
+      { geo: new THREE.ConeGeometry(2.1, 2.0, 4), x: -1.8, y: 10.3, ry: Math.PI / 4, color: 0xb83b3b },
+      { geo: new THREE.CylinderGeometry(0.75, 0.75, 0.2, 10), x: -1.8, y: 8.2, z: 1.25, rx: Math.PI / 2, color: 0xfacc15 },
+    ],
+    true
+  );
 }
 
 /**
- * 6種のご当地ランドマーク結合済みジオメトリ（各1ドローコール）
- * 施設建物（右側・低層店舗）と見た目で明確に区別できるよう、大型モニュメント形状にする。
- */
-export function createLandmarkArchetypeGeometries() {
-  // 1. 火山・名山（桜島・富士山・磐梯山・岩手山）
-  const volcano = mergePartsToGeometry(
-    [
-      { geo: new THREE.ConeGeometry(13.5, 11.5, 8), y: 5.75, color: 0x4b5c6b },
-      { geo: new THREE.ConeGeometry(7.0, 5.2, 8), y: 10.6, color: 0x627382 },
-      { geo: new THREE.ConeGeometry(4.4, 3.6, 8), y: 12.2, color: 0xf1f6fa },
-    ],
-    true
-  );
-
-  // 2. 城郭（熊本城・姫路城・大阪城・名古屋城）
-  const castle = mergePartsToGeometry(
-    [
-      { geo: new THREE.CylinderGeometry(5.6, 7.2, 3.4, 4), y: 1.7, ry: Math.PI / 4, color: 0x72777d },
-      { geo: new THREE.BoxGeometry(6.6, 2.8, 6.6), y: 4.8, color: 0xf5f6f8 },
-      { geo: new THREE.ConeGeometry(5.8, 1.4, 4), y: 6.7, ry: Math.PI / 4, color: 0x2c3640 },
-      { geo: new THREE.BoxGeometry(4.6, 2.2, 4.6), y: 8.1, color: 0xf5f6f8 },
-      { geo: new THREE.ConeGeometry(4.2, 1.2, 4), y: 9.7, ry: Math.PI / 4, color: 0x2c3640 },
-      { geo: new THREE.BoxGeometry(2.8, 1.8, 2.8), y: 10.9, color: 0xf5f6f8 },
-      { geo: new THREE.ConeGeometry(2.8, 1.4, 4), y: 12.4, ry: Math.PI / 4, color: 0x245c4b },
-      { geo: new THREE.BoxGeometry(0.45, 0.9, 0.45), y: 13.4, color: 0xf5c542 },
-    ],
-    true
-  );
-
-  // 3. タワー（福岡タワー・横浜ランドマークタワー・スカイツリー）
-  const tower = mergePartsToGeometry(
-    [
-      { geo: new THREE.CylinderGeometry(2.6, 4.6, 4.5, 6), y: 2.25, color: 0x607080 },
-      { geo: new THREE.CylinderGeometry(1.4, 2.5, 11.5, 6), y: 10.0, color: 0xc8d8e6 },
-      { geo: new THREE.CylinderGeometry(2.7, 2.4, 1.4, 8), y: 13.8, color: 0x3b82a6 },
-      { geo: new THREE.CylinderGeometry(1.9, 1.7, 1.1, 8), y: 17.0, color: 0x56a3c7 },
-      { geo: new THREE.CylinderGeometry(0.18, 0.45, 5.2, 6), y: 20.1, color: 0xe63946 },
-    ],
-    true
-  );
-
-  // 4. 神社仏閣・塔・祭り山車（五重塔・日光東照宮・後楽園・ねぶた）
-  const shrine = mergePartsToGeometry(
-    [
-      { geo: new THREE.BoxGeometry(6.8, 1.0, 6.8), y: 0.5, color: 0x8d8f94 },
-      { geo: new THREE.BoxGeometry(4.2, 2.4, 4.2), y: 2.2, color: 0xc93b2b },
-      { geo: new THREE.ConeGeometry(4.8, 1.3, 4), y: 3.9, ry: Math.PI / 4, color: 0x2c3036 },
-      { geo: new THREE.BoxGeometry(3.2, 2.0, 3.2), y: 5.4, color: 0xc93b2b },
-      { geo: new THREE.ConeGeometry(3.9, 1.2, 4), y: 6.9, ry: Math.PI / 4, color: 0x2c3036 },
-      { geo: new THREE.BoxGeometry(2.3, 1.8, 2.3), y: 8.2, color: 0xc93b2b },
-      { geo: new THREE.ConeGeometry(3.0, 1.2, 4), y: 9.6, ry: Math.PI / 4, color: 0x2c3036 },
-      { geo: new THREE.CylinderGeometry(0.16, 0.24, 2.6, 6), y: 11.4, color: 0xf4c430 },
-    ],
-    true
-  );
-
-  // 5. 吊り橋（関門橋）
-  const bridge = mergePartsToGeometry(
-    [
-      { geo: new THREE.BoxGeometry(1.1, 13.5, 1.2), x: -2.6, y: 6.75, z: -4.2, color: 0x9aa8b8 },
-      { geo: new THREE.BoxGeometry(1.1, 13.5, 1.2), x: 2.6, y: 6.75, z: -4.2, color: 0x9aa8b8 },
-      { geo: new THREE.BoxGeometry(6.2, 1.0, 1.0), y: 11.2, z: -4.2, color: 0x9aa8b8 },
-      { geo: new THREE.BoxGeometry(1.1, 13.5, 1.2), x: -2.6, y: 6.75, z: 4.2, color: 0x9aa8b8 },
-      { geo: new THREE.BoxGeometry(1.1, 13.5, 1.2), x: 2.6, y: 6.75, z: 4.2, color: 0x9aa8b8 },
-      { geo: new THREE.BoxGeometry(6.2, 1.0, 1.0), y: 11.2, z: 4.2, color: 0x9aa8b8 },
-      { geo: new THREE.BoxGeometry(5.8, 0.9, 17.5), y: 4.6, color: 0x4b5b6b },
-      { geo: new THREE.BoxGeometry(0.22, 0.25, 16.0), x: -2.5, y: 9.2, color: 0xd0dce8 },
-      { geo: new THREE.BoxGeometry(0.22, 0.25, 16.0), x: 2.5, y: 9.2, color: 0xd0dce8 },
-    ],
-    true
-  );
-
-  // 6. 記念館・時計台・原爆ドーム・騎馬像・五稜郭（monument）
-  const monument = mergePartsToGeometry(
-    [
-      { geo: new THREE.BoxGeometry(7.2, 1.2, 7.2), y: 0.6, color: 0x7c848c },
-      { geo: new THREE.BoxGeometry(5.6, 5.4, 5.6), y: 3.9, color: 0xc26a52 },
-      { geo: new THREE.BoxGeometry(5.8, 0.45, 5.8), y: 6.8, color: 0xe8dfd5 },
-      { geo: new THREE.SphereGeometry(2.5, 10, 8, 0, Math.PI * 2, 0, Math.PI / 2), y: 6.9, color: 0x4ca896 },
-      { geo: new THREE.BoxGeometry(1.8, 1.8, 0.3), x: -2.85, y: 4.6, color: 0xf7f5ee },
-      { geo: new THREE.CylinderGeometry(0.14, 0.25, 2.2, 6), y: 10.2, color: 0xf4c430 },
-    ],
-    true
-  );
-
-  return { volcano, castle, tower, shrine, bridge, monument };
-}
-
-/**
- * ご当地距離標・県境・フェリー看板アセンブリ（2ドローコール: 支柱+枠 / 動的Canvas面）
+ * ご当地距離標・県境・ランドマーク・フェリー看板アセンブリ（2ドローコール）
  */
 export function createRouteSignAssembly(cache) {
   const parts = [
@@ -1004,7 +1104,7 @@ export function createRouteSignAssembly(cache) {
 }
 
 /**
- * ルート案内看板の CanvasTexture 内容を描画・更新する
+ * ルート案内・ランドマーク看板の CanvasTexture 内容を描画・更新する
  */
 export function updateRouteSignTexture(canvas, texture, { kind = 'distance', topText = '', mainText = '', subText = '' }) {
   const ctx = canvas.getContext('2d');
@@ -1025,6 +1125,10 @@ export function updateRouteSignTexture(canvas, texture, { kind = 'distance', top
     bg = '#0369a1';
     band = '#38bdf8';
     subCol = '#e0f2fe';
+  } else if (kind === 'landmark') {
+    bg = '#6b4226';
+    band = '#f6c453';
+    subCol = '#fde68a';
   }
 
   ctx.fillStyle = bg;
@@ -1038,7 +1142,7 @@ export function updateRouteSignTexture(canvas, texture, { kind = 'distance', top
   ctx.fillText(topText, w / 2, 42);
 
   ctx.fillStyle = '#ffffff';
-  const mainFontSize = mainText.length > 12 ? 22 : mainText.length > 9 ? 26 : 30;
+  const mainFontSize = mainText.length > 13 ? 20 : mainText.length > 10 ? 24 : 28;
   ctx.font = `bold ${mainFontSize}px system-ui, -apple-system, sans-serif`;
   ctx.fillText(mainText, w / 2, 86);
 

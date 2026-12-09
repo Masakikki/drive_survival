@@ -1,4 +1,4 @@
-import { CONFIG } from './config.js';
+import { CONFIG, worldMetersToDisplayKm } from './config.js';
 import { JapanRoute } from './route.js';
 
 /**
@@ -108,7 +108,7 @@ export function buildShareText(
     return [
       `🚗『${config.gameTitle}』`,
       `距離：${km}km（${locLabel}）`,
-      `名物：${routeInfo.meibutsuCount}/${totalMb}個`,
+      `名物：${routeInfo.meibutsuCount}/${totalMb}個｜🎯達成：${routeInfo.missionClearCount || 0}`,
       `称号：${title}`,
       '',
       message,
@@ -194,14 +194,29 @@ export class DriveSurvivalGame {
     this._collectedOrderSet.clear();
     this._events.length = 0;
 
+    // 区間ミッション & ランドマーク接近通知
+    this.activeMission = null;
+    this.missionClearCount = 0;
+    this.missionAttemptCount = 0;
+    this._nextMissionId = 1;
+    this._lastMissionType = null;
+    this._legCollisions = 0;
+    this._legStops = 0;
+    this._legEnteredDanger = false;
+    this._legCollectedMeibutsu = false;
+    this._lastLandmarkApproachOrder = 0;
+
     this._lastFacilityType = null;
     this._nextFacilityId = 1;
     this.scheduledFacilities = [];
     this._visibleFacilities.length = 0;
 
     const c = this.config;
-    const firstWorldZ =
-      4.5 * c.scrollSpeed + c.facilityStopStartDist + c.playerCarZ;
+    const firstRel = Math.min(
+      4.5 * c.scrollSpeed + c.facilityStopStartDist,
+      c.facilitySpawnDist - 15
+    );
+    const firstWorldZ = firstRel + c.playerCarZ;
     this._scheduleFacilityAt(firstWorldZ);
     this._fillFacilityQueue();
   }
@@ -211,6 +226,12 @@ export class DriveSurvivalGame {
    */
   start() {
     this.reset('driving');
+    if (this.route) {
+      const p = this.route.getProgress(this.distance);
+      if (p.nextCheckpoint) {
+        this._startLegMission(p.currentCheckpoint, p.nextCheckpoint);
+      }
+    }
   }
 
   setPlayerLane(lane) {
@@ -385,6 +406,10 @@ export class DriveSurvivalGame {
     this.stoppedFacility = target;
     this.lastRecovery = recovered;
     this.stopCount += 1;
+    this._legStops += 1;
+    if (this.activeMission?.type === 'nonstop' && this.activeMission.status === 'active') {
+      this.activeMission.status = 'failed';
+    }
     this.state = 'stopped';
     this.stopPhase = 'entering';
     this.stopTimer = this.config.stopDurationSec;
@@ -404,6 +429,13 @@ export class DriveSurvivalGame {
           meibutsu: cp.meibutsu,
         };
         this.collectedMeibutsu.push(item);
+        if (
+          this.activeMission?.type === 'collect_meibutsu' &&
+          this.activeMission.status === 'active'
+        ) {
+          this._legCollectedMeibutsu = true;
+          this.activeMission.status = 'achieved';
+        }
         this._events.push({ type: 'meibutsu_collect', checkpoint: item });
       }
     }
@@ -430,11 +462,21 @@ export class DriveSurvivalGame {
   applyCollision() {
     if (this.state !== 'driving') return;
     this.collisionCount += 1;
+    this._legCollisions += 1;
+    if (this.activeMission?.type === 'no_collision' && this.activeMission.status === 'active') {
+      this.activeMission.status = 'failed';
+    }
     for (const key of Object.keys(this.gauges)) {
       this.gauges[key] = Math.min(
         this.config.gaugeMax,
         this.gauges[key] + this.config.collisionGaugePenalty
       );
+      if (this.gauges[key] >= this.config.warnThreshold) {
+        this._legEnteredDanger = true;
+        if (this.activeMission?.type === 'no_danger' && this.activeMission.status === 'active') {
+          this.activeMission.status = 'failed';
+        }
+      }
       if (this.gauges[key] >= this.config.gaugeMax && this.state !== 'gameover') {
         this.state = 'gameover';
         this.gameOverKey = key;
@@ -446,12 +488,145 @@ export class DriveSurvivalGame {
     return this.route ? this.route.getProgress(this.distance) : null;
   }
 
+  _startLegMission(fromCp, nextCp) {
+    if (!fromCp || !nextCp) {
+      this.activeMission = null;
+      return;
+    }
+
+    const c = this.config;
+    const legKm = nextCp.cumulativeDisplayKm - fromCp.cumulativeDisplayKm;
+    const maxGauge = Math.max(
+      this.gauges.toilet,
+      this.gauges.hunger,
+      this.gauges.sleepy,
+      this.gauges.fuel
+    );
+
+    const candidates = [
+      {
+        type: 'no_collision',
+        label: `${nextCp.city}まで無衝突で走破`,
+      },
+    ];
+
+    if (maxGauge < c.warnThreshold - 12) {
+      candidates.push({
+        type: 'no_danger',
+        label: `危険域(${c.warnThreshold}%)未満で${nextCp.city}到着`,
+      });
+    }
+    if (this.gauges.fuel < c.missionFuelReserveMaxGauge - 8) {
+      candidates.push({
+        type: 'fuel_reserve',
+        label: `燃料不足${c.missionFuelReserveMaxGauge}%未満で${nextCp.city}到着`,
+      });
+    }
+    if (legKm <= 22 && maxGauge < 55) {
+      candidates.push({
+        type: 'nonstop',
+        label: `${nextCp.city}までノンストップ走破`,
+      });
+    }
+    if (fromCp.meibutsu && !this._collectedOrderSet.has(fromCp.order) && legKm >= 10) {
+      candidates.push({
+        type: 'collect_meibutsu',
+        label: `SA/PAで「${fromCp.meibutsu}」を入手`,
+      });
+    }
+
+    const filtered =
+      candidates.length > 1
+        ? candidates.filter((m) => m.type !== this._lastMissionType)
+        : candidates;
+    const picked = filtered[Math.floor(this.rng() * filtered.length)] || candidates[0];
+
+    this._lastMissionType = picked.type;
+    this._legCollisions = 0;
+    this._legStops = 0;
+    this._legEnteredDanger = false;
+    this._legCollectedMeibutsu = false;
+    this.missionAttemptCount += 1;
+
+    this.activeMission = {
+      id: this._nextMissionId++,
+      type: picked.type,
+      fromOrder: fromCp.order,
+      targetOrder: nextCp.order,
+      targetCity: nextCp.city,
+      label: picked.label,
+      status: 'active',
+    };
+    this._events.push({ type: 'mission_start', mission: this.activeMission });
+  }
+
+  _evaluateLegMission() {
+    const mission = this.activeMission;
+    if (!mission) return;
+
+    let cleared = false;
+    if (mission.type === 'no_collision') {
+      cleared = this._legCollisions === 0;
+    } else if (mission.type === 'nonstop') {
+      cleared = this._legStops === 0;
+    } else if (mission.type === 'collect_meibutsu') {
+      cleared = this._legCollectedMeibutsu;
+    } else if (mission.type === 'fuel_reserve') {
+      cleared = this.gauges.fuel < this.config.missionFuelReserveMaxGauge;
+    } else if (mission.type === 'no_danger') {
+      cleared = !this._legEnteredDanger;
+    }
+
+    if (cleared) {
+      mission.status = 'achieved';
+      this.missionClearCount += 1;
+      const bonus = this.config.missionBonusGaugeRecover || 0;
+      if (bonus > 0) {
+        for (const key of Object.keys(this.gauges)) {
+          this.gauges[key] = Math.max(0, this.gauges[key] - bonus);
+        }
+      }
+      this._events.push({
+        type: 'mission_clear',
+        mission: { ...mission },
+        bonusRecover: bonus,
+      });
+    } else {
+      mission.status = 'failed';
+      this._events.push({
+        type: 'mission_fail',
+        mission: { ...mission },
+      });
+    }
+    this.activeMission = null;
+  }
+
   _updateRouteProgress() {
     if (!this.route) return;
     const p = this.route.getProgress(this.distance);
 
+    if (
+      p.nextCheckpoint &&
+      p.nextCheckpoint.order > this._lastLandmarkApproachOrder &&
+      p.displayKmToNext <= 1.4
+    ) {
+      this._lastLandmarkApproachOrder = p.nextCheckpoint.order;
+      this._events.push({
+        type: 'landmark_approach',
+        checkpoint: p.nextCheckpoint,
+      });
+    }
+
     if (p.currentIndex > this.currentCheckpointIndex) {
       this.currentCheckpointIndex = p.currentIndex;
+
+      if (
+        this.activeMission &&
+        p.currentCheckpoint.order >= this.activeMission.targetOrder
+      ) {
+        this._evaluateLegMission();
+      }
+
       this._events.push({
         type: 'checkpoint_reach',
         checkpoint: p.currentCheckpoint,
@@ -467,6 +642,10 @@ export class DriveSurvivalGame {
           prefecture: p.currentCheckpoint.prefecture,
           checkpoint: p.currentCheckpoint,
         });
+      }
+
+      if (p.nextCheckpoint && !p.goalReached) {
+        this._startLegMission(p.currentCheckpoint, p.nextCheckpoint);
       }
     }
 
@@ -518,11 +697,13 @@ export class DriveSurvivalGame {
           goalReached,
           reachedCity: progress.currentCheckpoint.city,
           reachedPrefecture: progress.currentCheckpoint.prefecture,
-          remainingRealKmToGoal: progress.remainingRealKmToGoal,
+          remainingDisplayKmToGoal: progress.remainingDisplayKmToGoal,
           locationText: this.route.formatResultLocation(progress),
           meibutsuCount: this.collectedMeibutsu.length,
           totalMeibutsu: this.route.totalCheckpoints,
           collectedMeibutsu: this.collectedMeibutsu.slice(),
+          missionClearCount: this.missionClearCount,
+          missionAttemptCount: this.missionAttemptCount,
         }
       : null;
 
@@ -539,6 +720,8 @@ export class DriveSurvivalGame {
       distance: this.distance,
       collisionCount: this.collisionCount,
       stopCount: this.stopCount,
+      missionClearCount: this.missionClearCount,
+      missionAttemptCount: this.missionAttemptCount,
       gameOverKey: this.gameOverKey,
       goalReached,
       route: routeInfo,
@@ -589,14 +772,19 @@ export class DriveSurvivalGame {
 
     const kmGain =
       deltaWorldZ !== null
-        ? this.config.speedKmPerSec * (Math.max(0, dz) / this.config.scrollSpeed)
+        ? worldMetersToDisplayKm(Math.max(0, dz), this.config)
         : this.config.speedKmPerSec * dt;
     this.distance += kmGain;
-    this._updateRouteProgress();
 
     const ramp = 1 + this.distance * this.config.rampPerKm;
     for (const key of Object.keys(this.gauges)) {
       this.gauges[key] += this.config.gaugeRates[key] * ramp * dt;
+      if (this.gauges[key] >= this.config.warnThreshold) {
+        this._legEnteredDanger = true;
+        if (this.activeMission?.type === 'no_danger' && this.activeMission.status === 'active') {
+          this.activeMission.status = 'failed';
+        }
+      }
       if (this.gauges[key] >= this.config.gaugeMax) {
         this.gauges[key] = this.config.gaugeMax;
         this.state = 'gameover';
@@ -604,6 +792,8 @@ export class DriveSurvivalGame {
         break;
       }
     }
+
+    this._updateRouteProgress();
 
     this._markPassedFacilities();
     this._pruneOldFacilities();

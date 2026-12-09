@@ -213,10 +213,42 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+.mission-chip {
+  position: absolute;
+  top: 32px;
+  left: 6px;
+  right: 6px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(18, 30, 44, 0.84);
+  border: 1px solid rgba(255, 209, 102, 0.35);
+  color: #fde68a;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.mission-chip.achieved {
+  background: rgba(20, 83, 45, 0.9);
+  border-color: rgba(110, 231, 183, 0.65);
+  color: #a7f3d0;
+}
+
+.mission-chip.failed {
+  background: rgba(30, 41, 59, 0.82);
+  border-color: rgba(148, 163, 184, 0.3);
+  color: #94a3b8;
+}
+
 /* 施設バナー（backdrop-filter 不使用でモバイルGPU負荷を回避） */
 .facility-banner {
   position: absolute;
-  top: 36px;
+  top: 56px;
   left: 8px;
   right: 8px;
   background: rgba(15, 22, 30, 0.92);
@@ -423,6 +455,23 @@ body {
   line-height: 1.55;
   color: #c8d6e3;
   margin-top: 10px;
+}
+
+.route-load-status {
+  margin-top: 8px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.32);
+  font-size: 11px;
+  font-weight: 700;
+  color: #bae6fd;
+}
+
+.route-load-status.error {
+  background: rgba(239, 71, 111, 0.18);
+  border-color: rgba(239, 71, 111, 0.55);
+  color: #fecdd3;
 }
 
 .title-best {
@@ -718,18 +767,17 @@ body {
 }
 
 .result-stats {
-  display: flex;
-  justify-content: center;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
   margin-top: 8px;
 }
 
 .stat-pill {
-  flex: 1;
-  font-size: 12px;
+  font-size: 11px;
   color: #cfdbe6;
   background: rgba(255, 255, 255, 0.04);
-  padding: 6px 8px;
+  padding: 5px 8px;
   border-radius: 8px;
 }
 

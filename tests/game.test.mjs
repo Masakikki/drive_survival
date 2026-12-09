@@ -4,6 +4,10 @@ import {
   evaluateTitleAndMessage,
   buildShareText,
 } from '../js/game.js';
+import { JapanRoute } from '../js/route.js';
+import { SoundEngine } from '../js/audio.js';
+
+const routeData = JSON.parse(readFile('route-japan.json'));
 
 let passed = 0;
 
@@ -347,6 +351,291 @@ test('title system Priority 3 (distance tiers) and multi-line X share format', (
       '🚗『がまんドライブ』\n距離：105.0km\n称号：無傷ドライバー\n\n105.0km走破、傷ひとつなし！\n#がまんドライブ #ブラウザゲーム',
     'buildShareText helper matches exact format'
   );
+});
+
+test('JapanRoute loads route-japan.json with 20 checkpoints and 100:1 scale', () => {
+  const route = new JapanRoute(routeData);
+  assert(route.totalCheckpoints === 20, '20 checkpoints loaded');
+  assert(route.realKmPerGameKm === 100, '100 real km per game km');
+  assertClose(route.goalGameKm, 25.8, 1e-6, 'Sapporo goal at 25.8 game km');
+
+  const atZero = route.getProgress(0);
+  assert(atZero.currentCheckpoint.city === '鹿児島', 'starts in Kagoshima');
+  assert(atZero.nextCheckpoint.city === '熊本', 'next city is Kumamoto');
+  assert(atZero.realKmToNext === 170, '170 real km to Kumamoto');
+
+  const beforeFukushima = route.getProgress(16.9); // 1690 real km (50km before Fukushima 1740)
+  assert(
+    route.formatDistanceBoard(beforeFukushima) === '福島まで あと50km',
+    'distance board formats remaining real km to Fukushima'
+  );
+  const beforeSendai = route.getProgress(17.5); // 1750 real km (60km before Sendai 1810)
+  assert(
+    route.formatDistanceBoard(beforeSendai) === '仙台まで あと60km',
+    'distance board formats remaining real km to Sendai'
+  );
+});
+
+test('prefecture_enter fires on border crossing without duplicate in same prefecture', () => {
+  const game = new DriveSurvivalGame(CONFIG, () => 0.5, routeData);
+  game.start();
+  game.consumeEvents();
+
+  // Advance to Kumamoto (1.75 game km = 175 real km)
+  game.distance = 1.7;
+  game.update(0.05, CONFIG.scrollSpeed * 0.05);
+  let events = game.consumeEvents();
+  const prefEvents = events.filter((e) => e.type === 'prefecture_enter');
+  assert(prefEvents.length === 1 && prefEvents[0].prefecture === '熊本県', 'Kumamoto border crossed');
+
+  // Advance from Hakodate (23.3km, Hokkaido) to Sapporo (25.8km, Hokkaido)
+  game.distance = 23.3;
+  game.update(0.01, 0);
+  game.consumeEvents();
+  game.distance = 25.85;
+  game.update(0.01, 0);
+  events = game.consumeEvents();
+  assert(
+    events.some((e) => e.type === 'checkpoint_reach' && e.checkpoint.city === '札幌'),
+    'reached Sapporo checkpoint'
+  );
+  assert(
+    !events.some((e) => e.type === 'prefecture_enter'),
+    'no duplicate prefecture_enter within Hokkaido'
+  );
+});
+
+test('Tsugaru Strait Ferry section detected strictly between Aomori and Hakodate', () => {
+  const game = new DriveSurvivalGame(CONFIG, () => 0.5, routeData);
+  game.start();
+
+  game.distance = 21.8; // Before Aomori (2190km)
+  game.update(0.01, 0);
+  assert(game.inFerrySection === false, 'not in ferry before Aomori');
+
+  game.distance = 22.0; // Aomori -> Hakodate ferry section (2190..2330km)
+  game.update(0.01, 0);
+  assert(game.inFerrySection === true, 'in ferry section after Aomori');
+  let events = game.consumeEvents();
+  assert(events.some((e) => e.type === 'ferry_enter'), 'emits ferry_enter event');
+
+  game.distance = 23.35; // Arrived in Hakodate
+  game.update(0.01, 0);
+  assert(game.inFerrySection === false, 'exited ferry section in Hakodate');
+  events = game.consumeEvents();
+  assert(events.some((e) => e.type === 'ferry_exit'), 'emits ferry_exit event');
+});
+
+test('meibutsu is collected only on SA/PA stops in current region and not duplicated', () => {
+  const game = new DriveSurvivalGame(CONFIG, () => 0.5, routeData);
+  game.start();
+  game.setPlayerLane(1);
+
+  // Move game to Hiroshima region (570 real km = 5.7 game km)
+  game.distance = 5.8;
+  game.update(0.01, 0);
+  game.consumeEvents();
+
+  // Force next scheduled facility to conv first, then sa, then sa again
+  const pz = game.playerWorldZ;
+  game.scheduledFacilities = [
+    { ...CONFIG.facilities[1], id: 901, worldZ: pz + 10, visited: false, missed: false }, // conv
+    { ...CONFIG.facilities[0], id: 902, worldZ: pz + 20, visited: false, missed: false }, // sa
+    { ...CONFIG.facilities[3], id: 903, worldZ: pz + 30, visited: false, missed: false }, // pa
+  ];
+
+  // Stopping at conv should NOT award meibutsu
+  assert(game.tryStop() === true, 'stopped at conv');
+  assert(game.collectedMeibutsu.length === 0, 'conv does not award meibutsu');
+  game.completeFacilityExit();
+
+  // Stopping at SA awards Hiroshima's もみじ饅頭
+  assert(game.tryStop() === true, 'stopped at SA');
+  assert(game.collectedMeibutsu.length === 1, 'SA awards meibutsu');
+  assert(game.collectedMeibutsu[0].meibutsu === 'もみじ饅頭', 'collected local Hiroshima meibutsu');
+  assert(
+    game.consumeEvents().some((e) => e.type === 'meibutsu_collect'),
+    'emits meibutsu_collect event'
+  );
+  game.completeFacilityExit();
+
+  // Stopping at PA in the SAME region does not double-count
+  assert(game.tryStop() === true, 'stopped at PA');
+  assert(game.collectedMeibutsu.length === 1, 'no duplicate meibutsu in same checkpoint');
+});
+
+test('goalReached grants Priority 0 title and result/share reflect location and meibutsu', () => {
+  const goalOverridesAll = evaluateTitleAndMessage({
+    distance: 105.0,
+    collisionCount: 0,
+    stopCount: 10,
+    gameOverKey: 'fuel',
+    goalReached: true,
+  });
+  assert(
+    goalOverridesAll.title === '日本縦断制覇',
+    'goal title overrides無傷ドライバー and 休憩の達人'
+  );
+
+  // Mid-route Hiroshima result
+  const midGame = new DriveSurvivalGame(CONFIG, () => 0.5, routeData);
+  midGame.start();
+  midGame.distance = 5.7;
+  midGame.gauges.fuel = 99.9;
+  midGame.collectedMeibutsu.push({
+    order: 4,
+    city: '広島',
+    prefecture: '広島県',
+    landmark: '原爆ドーム',
+    meibutsu: 'もみじ饅頭',
+  });
+  midGame.update(1.0, 0);
+  const midSummary = midGame.getResultSummary();
+  assert(
+    midSummary.route.locationText === '広島で力尽きた…（縦断まであと2010km）',
+    `expected Hiroshima location summary, got: ${midSummary.route.locationText}`
+  );
+  assert(
+    midSummary.shareText.includes('到達：広島') &&
+      midSummary.shareText.includes('名物：1/20個'),
+    'shareText includes reached city and meibutsu count'
+  );
+
+  // Goal reached result
+  const goalGame = new DriveSurvivalGame(CONFIG, () => 0.5, routeData);
+  goalGame.start();
+  goalGame.distance = 26.0;
+  goalGame.update(0.05, 0);
+  goalGame.state = 'gameover';
+  goalGame.gameOverKey = 'sleepy';
+  const goalSummary = goalGame.getResultSummary();
+  assert(goalSummary.title === '日本縦断制覇', 'goal game gets 日本縦断制覇');
+  assert(
+    goalSummary.shareText.includes('札幌ゴール！') &&
+      goalSummary.shareText.includes('称号：日本縦断制覇'),
+    'goal shareText includes Sapporo goal and special title'
+  );
+});
+
+test('SoundEngine replay flow recovers from idle spam and interrupted AudioContext', () => {
+  let ctxCount = 0;
+  let resumeCalls = 0;
+  let lastCtx = null;
+
+  function makeMockParam(initial = 0) {
+    return {
+      value: initial,
+      cancelCalls: 0,
+      targets: [],
+      values: [],
+      setValueAtTime(v, t) {
+        this.value = v;
+        this.values.push([v, t]);
+      },
+      setTargetAtTime(v, t) {
+        this.value = v;
+        this.targets.push([v, t]);
+      },
+      linearRampToValueAtTime(v) {
+        this.value = v;
+      },
+      exponentialRampToValueAtTime(v) {
+        this.value = v;
+      },
+      cancelScheduledValues() {
+        this.cancelCalls += 1;
+      },
+    };
+  }
+
+  function createMockCtx() {
+    ctxCount += 1;
+    const oscList = [];
+    const ctx = {
+      id: ctxCount,
+      state: 'suspended',
+      currentTime: 0,
+      sampleRate: 44100,
+      destination: {},
+      resume() {
+        resumeCalls += 1;
+        ctx.state = 'running';
+        return Promise.resolve();
+      },
+      createGain() {
+        return { gain: makeMockParam(1), connect() {}, disconnect() {} };
+      },
+      createBiquadFilter() {
+        return {
+          type: 'lowpass',
+          frequency: makeMockParam(220),
+          Q: { value: 1 },
+          connect() {},
+          disconnect() {},
+        };
+      },
+      createOscillator() {
+        const osc = {
+          type: 'sine',
+          frequency: makeMockParam(440),
+          started: false,
+          stopped: false,
+          connect() {},
+          disconnect() {},
+          start() {
+            osc.started = true;
+          },
+          stop() {
+            osc.stopped = true;
+          },
+        };
+        oscList.push(osc);
+        return osc;
+      },
+      createBuffer(ch, len) {
+        return { getChannelData: () => new Float32Array(len) };
+      },
+      createBufferSource() {
+        return { buffer: null, connect() {}, start() {}, stop() {} };
+      },
+      oscList,
+    };
+    lastCtx = ctx;
+    return ctx;
+  }
+
+  const sound = new SoundEngine(CONFIG, { audioContextFactory: createMockCtx });
+  sound.muted = false;
+
+  // First play
+  assert(sound.prepareForRun() === true, 'first run audio prepared');
+  assert(resumeCalls === 1 && lastCtx.state === 'running', 'ctx resumed on start');
+  const firstOsc1 = sound._engineOsc1;
+  assert(firstOsc1.started === true, 'first engine osc started');
+
+  sound.updateEngine(30, 30, 'driving');
+  assert(sound._engineGain.gain.value > 0, 'engine gain positive while driving');
+
+  // Game Over: 60 frames of idle must only schedule ramp-to-0 ONCE
+  for (let i = 0; i < 60; i++) {
+    sound.updateEngine(0, 30, 'idle');
+  }
+  const idleTargetsCount = sound._engineGain.gain.targets.filter((t) => t[0] === 0).length;
+  assert(idleTargetsCount === 1, `expected 1 idle ramp, got ${idleTargetsCount}`);
+
+  // Simulate Safari/mobile interruption between runs
+  lastCtx.state = 'interrupted';
+
+  // Replay via Restart button -> prepareForRun()
+  assert(sound.prepareForRun() === true, 'replay audio prepared');
+  assert(resumeCalls === 2 && lastCtx.state === 'running', 'ctx resumed from interrupted on replay');
+  assert(firstOsc1.stopped === true, 'old engine osc stopped cleanly');
+  assert(sound._engineOsc1 !== firstOsc1 && sound._engineOsc1.started === true, 'new engine osc created and started');
+
+  sound.updateEngine(30, 30, 'driving');
+  assert(sound._engineGain.gain.value > 0, 'replay engine gain recovers > 0');
+  sound.playClick();
+  sound.playLaneChange();
 });
 
 print(`All ${passed} tests passed!`);

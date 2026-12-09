@@ -170,6 +170,14 @@ export const CONFIG = {
 
   storageBestKey: 'drive_survival_best_km_v1',
   storageMuteKey: 'gaman_drive_muted_v1',
+  storageMeibutsuKey: 'gaman_drive_meibutsu_v1',
+
+  // --- ご当地・日本縦断ルート設定 ---
+  routeDataUrl: './route-japan.json',
+  routeGoalTitle: '日本縦断制覇',
+  landmarkLateralOffset: 12.5,
+  landmarkAltLateralOffset: 17.5,
+  routeSignLateralOffset: 2.6,
 };
 
 /**

@@ -165,10 +165,58 @@ body {
   height: 100% !important;
 }
 
+/* 日本縦断ルートHUD */
+.route-hud {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 9px;
+  background: rgba(15, 22, 30, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #eef5fc;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.route-hud.ferry {
+  background: rgba(3, 85, 130, 0.9);
+  border-color: rgba(125, 211, 252, 0.55);
+}
+
+.route-city {
+  color: var(--accent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.route-next {
+  flex: 1;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #d7e7f5;
+}
+
+.route-mb {
+  color: #fde68a;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
 /* 施設バナー（backdrop-filter 不使用でモバイルGPU負荷を回避） */
 .facility-banner {
   position: absolute;
-  top: 8px;
+  top: 36px;
   left: 8px;
   right: 8px;
   background: rgba(15, 22, 30, 0.92);
@@ -262,6 +310,23 @@ body {
 
 .flash-vignette.active {
   box-shadow: inset 0 0 56px rgba(239, 71, 111, 0.9);
+}
+
+.route-notice {
+  position: absolute;
+  left: 50%;
+  bottom: 44px;
+  transform: translateX(-50%);
+  background: rgba(16, 62, 102, 0.94);
+  border: 1px solid rgba(125, 211, 252, 0.6);
+  color: #f0f9ff;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 800;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 6;
 }
 
 .toast {
@@ -392,6 +457,147 @@ body {
 
 .start-btn:active {
   transform: scale(0.98);
+}
+
+.collection-link-btn {
+  width: 100%;
+  margin-top: 10px;
+  padding: 9px 10px;
+  border: 1px solid #3c5166;
+  border-radius: 10px;
+  background: rgba(32, 46, 62, 0.85);
+  color: #e4eff9;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.result-location {
+  margin-top: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #7dd3fc;
+}
+
+.collection-result-btn {
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid #3c5166;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.05);
+  color: #e2edf7;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+/* 名物図鑑モーダル */
+.collection-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(10, 14, 20, 0.9);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  z-index: 15;
+}
+
+.collection-card {
+  width: 100%;
+  max-width: 360px;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #17212c;
+  border: 1px solid #354759;
+  border-radius: 14px;
+  padding: 12px;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, 0.5);
+}
+
+.collection-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #2b3a4a;
+  flex-shrink: 0;
+}
+
+.collection-head h3 {
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.collection-sub {
+  font-size: 11px;
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.collection-close-btn {
+  width: 28px;
+  height: 28px;
+  border: 1px solid #3b4d60;
+  border-radius: 8px;
+  background: #22303e;
+  color: #eef4fa;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.collection-list {
+  margin-top: 8px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.collection-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: 12px;
+}
+
+.collection-item.unlocked {
+  background: rgba(63, 191, 127, 0.14);
+  border-color: rgba(63, 191, 127, 0.42);
+}
+
+.collection-item-meta {
+  min-width: 0;
+}
+
+.collection-item-city {
+  font-weight: 800;
+  color: #f3f7fa;
+}
+
+.collection-item-landmark {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.collection-item-mb {
+  font-weight: 800;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.collection-item.unlocked .collection-item-mb {
+  color: var(--accent);
 }
 
 /* ゲームオーバー＆称号結果画面 */

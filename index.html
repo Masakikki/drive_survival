@@ -71,11 +71,11 @@
           </p>
           <div class="route-load-status" id="routeLoadStatus"></div>
           <div class="title-best hidden" id="titleBestBox">
-            BEST RECORD <strong id="titleBestDistance">0.0</strong> km
+            BEST RECORD <strong id="titleBestDistance">0.0</strong> km<span id="titleBestLaps"></span>
           </div>
           <button id="startBtn" type="button" class="start-btn">ゲームスタート</button>
           <button id="openCollectionTitleBtn" type="button" class="collection-link-btn">
-            📖 名物図鑑（<span id="collectionTitleCount">0</span>/20）
+            📖 名物図鑑（<span id="collectionTitleCount">0</span>/<span id="collectionTitleTotal">60</span>）
           </button>
         </div>
       </div>
@@ -97,10 +97,12 @@
             <div class="score-cell">
               <div class="score-label">走行距離</div>
               <div class="score-main"><span id="gameoverScore">0.0</span> <small>km</small></div>
+              <div class="score-sub" id="resultLapInfo">1周目</div>
             </div>
             <div class="score-cell">
               <div class="score-label">ベスト記録</div>
               <div class="score-best"><span id="resultBest">0.0</span> <small>km</small></div>
+              <div class="score-sub" id="resultBestLaps"></div>
             </div>
           </div>
           <div class="new-record hidden" id="newRecordBadge">🏆 NEW RECORD!</div>
@@ -113,7 +115,7 @@
           </div>
 
           <button id="openCollectionResultBtn" type="button" class="collection-result-btn">
-            📖 名物図鑑（<span id="collectionResultCount">0</span>/20）を見る
+            📖 名物図鑑（<span id="collectionResultCount">0</span>/<span id="collectionResultTotal">60</span>）を見る
           </button>
 
           <div class="result-actions">
@@ -123,13 +125,57 @@
         </div>
       </div>
 
+      <!-- 日本縦断1周目完走エンディング画面 -->
+      <div class="gameover-overlay hidden" id="endingOverlay" role="dialog" aria-modal="true">
+        <div class="gameover-card ending-card">
+          <div class="ending-kicker">🏁 CONGRATULATIONS!</div>
+          <div class="ending-title">日本縦断制覇！</div>
+          <div class="ending-sub">鹿児島 → 札幌 258km を完全走破しました！</div>
+
+          <div class="result-scores">
+            <div class="score-cell">
+              <div class="score-label">完走タイム</div>
+              <div class="score-main"><span id="endingClearTime">00:00</span></div>
+              <div class="score-sub" id="endingBestTime">最速: --:--</div>
+            </div>
+            <div class="score-cell">
+              <div class="score-label">獲得称号</div>
+              <div class="ending-rank" id="endingRank">日本縦断制覇</div>
+              <div class="score-sub"><span id="endingDistance">258.0</span> km</div>
+            </div>
+          </div>
+
+          <div class="result-stats">
+            <div class="stat-pill">🍱 名物 <strong id="endingMeibutsu">0</strong>個</div>
+            <div class="stat-pill">🎯 達成 <strong id="endingMissions">0</strong>回</div>
+            <div class="stat-pill">🅿 停車 <strong id="endingStops">0</strong>回</div>
+            <div class="stat-pill">💥 衝突 <strong id="endingCollisions">0</strong>回</div>
+          </div>
+
+          <div class="ending-next-hint">
+            次は <strong>2周目（札幌→鹿児島・逆走＆難度UP）</strong> に挑戦できます！<br />
+            各都市の名物も新しい品へ切り替わります（補給 +25%）
+          </div>
+
+          <button id="continueEndlessBtn" type="button" class="continue-btn">
+            🔥 続けて走る（2周目・札幌→鹿児島）
+          </button>
+
+          <div class="result-actions">
+            <a id="endingShareXBtn" class="share-btn" href="#" target="_blank" rel="noopener noreferrer">𝕏 シェア</a>
+            <button id="openCollectionEndingBtn" type="button" class="ending-sub-btn">📖 図鑑</button>
+            <button id="endingRestartBtn" type="button" class="ending-sub-btn">最初から</button>
+          </div>
+        </div>
+      </div>
+
       <!-- ご当地名物図鑑モーダル -->
       <div class="collection-overlay hidden" id="collectionModal" role="dialog" aria-modal="true">
         <div class="collection-card">
           <div class="collection-head">
             <div>
-              <h3>📖 日本縦断 名物図鑑</h3>
-              <span class="collection-sub" id="collectionModalProgress">収集 0 / 20</span>
+              <h3>📖 日本縦断 名物図鑑（全60種）</h3>
+              <span class="collection-sub" id="collectionModalProgress">収集 0 / 60</span>
             </div>
             <button id="closeCollectionBtn" type="button" class="collection-close-btn" aria-label="図鑑を閉じる">✕</button>
           </div>

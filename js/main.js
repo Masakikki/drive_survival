@@ -6,7 +6,7 @@ import {
 import { DriveSurvivalGame } from './game.js';
 import { ThreeDriveScene } from './scene.js';
 import { SoundEngine } from './audio.js';
-import { JapanRoute } from './route.js';
+import { JapanRoute, formatDuration } from './route.js';
 import { ROUTE_JAPAN_DATA } from './route-data.js';
 
 const $ = (id) => document.getElementById(id);
@@ -41,31 +41,56 @@ function saveBest(km) {
   }
 }
 
-function loadSavedMeibutsuOrders() {
+function loadNumberStorage(key, fallback = 0) {
+  try {
+    const val = Number(localStorage.getItem(key) || fallback);
+    return Number.isFinite(val) ? val : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function saveNumberStorage(key, val, decimals = 1) {
+  try {
+    localStorage.setItem(key, Number(val).toFixed(decimals));
+  } catch {
+    // プライベートモード等では無視
+  }
+}
+
+function loadSavedMeibutsuKeys() {
   try {
     const raw = localStorage.getItem(CONFIG.storageMeibutsuKey);
     if (!raw) return new Set();
     const arr = JSON.parse(raw);
-    return Array.isArray(arr) ? new Set(arr.map(Number)) : new Set();
+    if (!Array.isArray(arr)) return new Set();
+    return new Set(
+      arr.map((entry) =>
+        typeof entry === 'number' ? `${entry}:0` : String(entry)
+      )
+    );
   } catch {
     return new Set();
   }
 }
 
-function saveMeibutsuOrders(orderSet) {
+function saveMeibutsuKeys(keySet) {
   try {
     localStorage.setItem(
       CONFIG.storageMeibutsuKey,
-      JSON.stringify(Array.from(orderSet))
+      JSON.stringify(Array.from(keySet))
     );
   } catch {
     // プライベートモード等では無視
   }
 }
 
-let bestDistance = loadBest();
-const savedMeibutsuOrders = loadSavedMeibutsuOrders();
+let bestDistance = loadNumberStorage(CONFIG.storageBestKey, 0);
+let bestCompletedLaps = Math.floor(loadNumberStorage(CONFIG.storageBestLapsKey, 0));
+let bestClearTimeSec = loadNumberStorage(CONFIG.storageBestClearTimeKey, 0);
+const savedMeibutsuKeys = loadSavedMeibutsuKeys();
 let resultRenderedThisRun = false;
+let endingRenderedThisRun = false;
 let lastChimedFacilityId = null;
 let fanfareTimer = null;
 let toastTimer = null;
@@ -101,13 +126,17 @@ function showRouteNotice(text, durationMs = 2400) {
 }
 
 function syncCollectionCounts() {
-  const total = game.route?.totalCheckpoints || 20;
-  const count = savedMeibutsuOrders.size;
+  const total = game.route?.totalMeibutsuCount || 60;
+  const count = savedMeibutsuKeys.size;
   const titleEl = $('collectionTitleCount');
+  const titleTotalEl = $('collectionTitleTotal');
   const resEl = $('collectionResultCount');
+  const resTotalEl = $('collectionResultTotal');
   const modalEl = $('collectionModalProgress');
   if (titleEl) titleEl.textContent = String(count);
+  if (titleTotalEl) titleTotalEl.textContent = String(total);
   if (resEl) resEl.textContent = String(count);
+  if (resTotalEl) resTotalEl.textContent = String(total);
   if (modalEl) modalEl.textContent = `収集 ${count} / ${total}`;
 }
 
@@ -124,15 +153,25 @@ function renderCollectionModal() {
   }
 
   for (const cp of checkpoints) {
-    const unlocked = savedMeibutsuOrders.has(cp.order);
+    const variants = cp.meibutsuList || [cp.meibutsu];
+    let anyUnlocked = false;
+    const slotsHtml = variants
+      .map((name, vIdx) => {
+        const key = `${cp.order}:${vIdx}`;
+        const got = savedMeibutsuKeys.has(key);
+        if (got) anyUnlocked = true;
+        return `<div class="collection-slot${got ? ' got' : ''}">${got ? `🍱 ${name}` : `${vIdx + 1}周目 ？？？`}</div>`;
+      })
+      .join('');
+
     const row = document.createElement('div');
-    row.className = `collection-item${unlocked ? ' unlocked' : ''}`;
+    row.className = `collection-item${anyUnlocked ? ' unlocked' : ''}`;
     row.innerHTML = `
       <div class="collection-item-meta">
         <div class="collection-item-city">${cp.order + 1}. ${cp.city}（${cp.prefecture}）</div>
-        <div class="collection-item-landmark">🏛 ${cp.landmark} / ${cp.cumulativeDisplayKm}km地点</div>
+        <div class="collection-item-landmark">🏛 ${cp.landmark} / ${cp.cumulativeDisplayKm}km</div>
       </div>
-      <div class="collection-item-mb">${unlocked ? `🍱 ${cp.meibutsu}` : '？？？'}</div>
+      <div class="collection-item-variants">${slotsHtml}</div>
     `;
     listEl.appendChild(row);
   }
@@ -219,6 +258,7 @@ const domCache = {
   stopReady: null,
   stopText: '',
   titleShown: null,
+  endingShown: false,
   gameoverShown: false,
 };
 
@@ -240,6 +280,7 @@ const elStopBtn = $('stopBtn');
 const elTitleOverlay = $('titleOverlay');
 const elTitleBestBox = $('titleBestBox');
 const elTitleBestDistance = $('titleBestDistance');
+const elEndingOverlay = $('endingOverlay');
 const elGameoverBox = $('gameoverBox');
 
 function renderHUD() {
@@ -293,6 +334,9 @@ function renderHUD() {
         : game.stopPhase === 'exiting'
           ? '本線へ合流中'
           : `建物前で休憩中 ${Math.max(0, game.stopTimer).toFixed(1)}s`;
+  } else if (game.state === 'ending') {
+    statusClass = 'status-pill stopped';
+    statusText = '日本縦断制覇！';
   } else if (game.state === 'gameover') {
     statusClass = 'status-pill gameover';
     statusText = 'GAME OVER';
@@ -319,7 +363,10 @@ function renderHUD() {
       domCache.routeFerry = routeProg.inFerrySection;
       elRouteHud.classList.toggle('ferry', routeProg.inFerrySection);
     }
-    const cityText = `📍 ${routeProg.currentCheckpoint.city}`;
+    const cityText =
+      routeProg.lap >= 2
+        ? `🔄${routeProg.lap}周 ${routeProg.currentCheckpoint.city}`
+        : `📍 ${routeProg.currentCheckpoint.city}`;
     if (domCache.routeCity !== cityText) {
       domCache.routeCity = cityText;
       elRouteCity.textContent = cityText;
@@ -384,7 +431,9 @@ function renderHUD() {
   const isLocalSpecialFac = (fac) =>
     Boolean(routeProg && fac && (fac.type === 'sa' || fac.type === 'pa'));
   const meibutsuTagForFac = (fac) =>
-    isLocalSpecialFac(fac) ? ` / 🍱 ${routeProg.currentCheckpoint.meibutsu}` : '';
+    isLocalSpecialFac(fac)
+      ? ` / 🍱 ${routeProg.currentMeibutsu?.name || routeProg.currentCheckpoint.meibutsu}`
+      : '';
 
   if (
     upcomingFac &&
@@ -524,8 +573,64 @@ function renderHUD() {
     elTitleOverlay.classList.toggle('hidden', !isTitle);
     if (isTitle) {
       elTitleBestDistance.textContent = bestDistance.toFixed(1);
-      elTitleBestBox.classList.toggle('hidden', bestDistance <= 0);
+      const lapSuffix =
+        bestCompletedLaps > 0
+          ? ` / ${bestCompletedLaps}周完走` +
+            (bestClearTimeSec > 0 ? ` (${formatDuration(bestClearTimeSec)})` : '')
+          : '';
+      const lapBadgeEl = $('titleBestLaps');
+      if (lapBadgeEl) lapBadgeEl.textContent = lapSuffix;
+      elTitleBestBox.classList.toggle(
+        'hidden',
+        bestDistance <= 0 && bestCompletedLaps <= 0
+      );
     }
+  }
+
+  // 1周目完走エンディング画面
+  if (game.state === 'ending') {
+    if (!endingRenderedThisRun) {
+      endingRenderedThisRun = true;
+      if (game.distance > bestDistance) {
+        bestDistance = game.distance;
+        saveBest(bestDistance);
+        elBestDistance.textContent = bestDistance.toFixed(1);
+        domCache.bestText = elBestDistance.textContent;
+      }
+      if (game.completedLaps > bestCompletedLaps) {
+        bestCompletedLaps = game.completedLaps;
+        saveNumberStorage(CONFIG.storageBestLapsKey, bestCompletedLaps, 0);
+      }
+      if (
+        game.firstClearTimeSec > 0 &&
+        (bestClearTimeSec <= 0 || game.firstClearTimeSec < bestClearTimeSec)
+      ) {
+        bestClearTimeSec = game.firstClearTimeSec;
+        saveNumberStorage(CONFIG.storageBestClearTimeKey, bestClearTimeSec, 1);
+      }
+
+      const summary = game.getResultSummary();
+      $('endingClearTime').textContent = formatDuration(game.firstClearTimeSec || game.elapsedSec);
+      $('endingBestTime').textContent =
+        bestClearTimeSec > 0 ? `最速: ${formatDuration(bestClearTimeSec)}` : '最速: --:--';
+      $('endingRank').textContent = summary.title;
+      $('endingDistance').textContent = summary.distance.toFixed(1);
+      $('endingMeibutsu').textContent = String(summary.route?.meibutsuCount ?? 0);
+      $('endingMissions').textContent = String(summary.missionClearCount ?? 0);
+      $('endingStops').textContent = String(summary.stopCount);
+      $('endingCollisions').textContent = String(summary.collisionCount);
+      $('endingShareXBtn').href = `https://twitter.com/intent/tweet?text=${encodeURIComponent(summary.shareText)}`;
+      syncCollectionCounts();
+
+      sound.playGoalFanfare();
+    }
+    if (!domCache.endingShown) {
+      domCache.endingShown = true;
+      elEndingOverlay?.classList.remove('hidden');
+    }
+  } else if (domCache.endingShown) {
+    domCache.endingShown = false;
+    elEndingOverlay?.classList.add('hidden');
   }
 
   // ゲームオーバー結果画面
@@ -538,6 +643,10 @@ function renderHUD() {
         saveBest(bestDistance);
         elBestDistance.textContent = bestDistance.toFixed(1);
         domCache.bestText = elBestDistance.textContent;
+      }
+      if (game.completedLaps > bestCompletedLaps) {
+        bestCompletedLaps = game.completedLaps;
+        saveNumberStorage(CONFIG.storageBestLapsKey, bestCompletedLaps, 0);
       }
 
       const summary = game.getResultSummary();
@@ -553,6 +662,12 @@ function renderHUD() {
       $('resultMessage').textContent = summary.message;
       $('gameoverScore').textContent = summary.distance.toFixed(1);
       $('resultBest').textContent = bestDistance.toFixed(1);
+      $('resultLapInfo').textContent =
+        summary.completedLaps > 0
+          ? `${summary.lap}周目（${summary.completedLaps}周完走）`
+          : `${summary.lap}周目`;
+      $('resultBestLaps').textContent =
+        bestCompletedLaps > 0 ? `最高 ${bestCompletedLaps}周完走` : '';
       $('newRecordBadge').classList.toggle('hidden', !isNew);
       $('resultStops').textContent = String(summary.stopCount);
       $('resultCollisions').textContent = String(summary.collisionCount);
@@ -618,14 +733,27 @@ function processRouteEvents() {
     } else if (ev.type === 'ferry_exit') {
       showRouteNotice(`🚩 ${ev.checkpoint.prefecture}・${ev.checkpoint.city}へ上陸！`, 2400);
     } else if (ev.type === 'meibutsu_collect') {
-      savedMeibutsuOrders.add(ev.checkpoint.order);
-      saveMeibutsuOrders(savedMeibutsuOrders);
+      savedMeibutsuKeys.add(ev.checkpoint.id);
+      saveMeibutsuKeys(savedMeibutsuKeys);
       syncCollectionCounts();
       sound.playMeibutsuJingle();
-      showToast(`🍱 ご当地名物「${ev.checkpoint.meibutsu}」を入手！`, 2600);
+      showToast(`🍱 ${ev.checkpoint.lap}周目名物「${ev.checkpoint.meibutsu}」を入手！`, 2600);
     } else if (ev.type === 'mission_clear') {
       sound.playMeibutsuJingle();
       showToast(`🎯 ミッション達成！全ゲージ -${ev.bonusRecover}%`, 2500);
+    } else if (ev.type === 'lap_start') {
+      showRouteNotice(
+        `🔄 ${ev.lap}周目スタート！${ev.direction === 'reverse' ? '札幌→鹿児島（逆走）' : '鹿児島→札幌'}`,
+        3200
+      );
+      showToast(`🔧 ピット補給完了！全ゲージ -${CONFIG.lapStartGaugeRecover}%`, 2400);
+    } else if (ev.type === 'lap_complete') {
+      sound.playGoalFanfare();
+      showRouteNotice(
+        `🏆 ${ev.completedLaps}周完走！${ev.lap}周目（${ev.direction === 'reverse' ? '札幌→鹿児島' : '鹿児島→札幌'}）へ！`,
+        3400
+      );
+      showToast(`🔧 次周補給！全ゲージ -${CONFIG.lapStartGaugeRecover}%`, 2400);
     } else if (ev.type === 'goal_reach') {
       sound.playGoalFanfare();
       showRouteNotice(`🎉 ${ev.checkpoint.city}ゴール！日本縦断制覇！`, 4200);
@@ -643,6 +771,7 @@ function startRun() {
   sound.playClick();
   clearTimeout(fanfareTimer);
   resultRenderedThisRun = false;
+  endingRenderedThisRun = false;
   lastChimedFacilityId = null;
   $('collectionModal')?.classList.add('hidden');
   $('routeNotice')?.classList.add('hidden');
@@ -655,6 +784,19 @@ function startRun() {
     hintTimer = setTimeout(hideHint, 4200);
   }
   renderHUD();
+}
+
+function handleContinueEndless() {
+  sound.prepareForRun();
+  sound.playClick();
+  endingRenderedThisRun = false;
+  lastChimedFacilityId = null;
+  $('collectionModal')?.classList.add('hidden');
+  if (game.continueNextLap()) {
+    scene.prepareNextLap();
+    processRouteEvents();
+    renderHUD();
+  }
 }
 
 function handleStart() {
@@ -709,6 +851,10 @@ $('startBtn').addEventListener('click', handleStart);
 elStopBtn.addEventListener('click', handleStop);
 $('restartBtn').addEventListener('click', handleRestart);
 $('shareXBtn').addEventListener('click', () => sound.playClick());
+$('continueEndlessBtn')?.addEventListener('click', handleContinueEndless);
+$('endingShareXBtn')?.addEventListener('click', () => sound.playClick());
+$('openCollectionEndingBtn')?.addEventListener('click', openCollectionModal);
+$('endingRestartBtn')?.addEventListener('click', handleRestart);
 $('openCollectionTitleBtn')?.addEventListener('click', openCollectionModal);
 $('openCollectionResultBtn')?.addEventListener('click', openCollectionModal);
 $('closeCollectionBtn')?.addEventListener('click', closeCollectionModal);
@@ -720,7 +866,7 @@ try {
   syncCollectionCounts();
   const statusEl = $('routeLoadStatus');
   if (statusEl) {
-    statusEl.textContent = `🗺 鹿児島 → 札幌（全${route.totalCheckpoints}地点・${route.goalDisplayKm}km）`;
+    statusEl.textContent = `🗺 鹿児島 → 札幌（全${route.totalCheckpoints}地点・${route.goalDisplayKm}km・名物${route.totalMeibutsuCount}種）`;
   }
   renderHUD();
 } catch (err) {

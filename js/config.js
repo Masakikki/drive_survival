@@ -24,10 +24,16 @@ export const CONFIG = {
     sleepy: 0.30,
     fuel: 0.44,
   },
+  gaugeRateMultiplier: 1.2, // 全ゲージ増加率への一括倍率（+20%・微調整用）
   rampPerKm: 0.0012,
   collisionGaugePenalty: 6,
-  missionBonusGaugeRecover: 10,
+  missionBonusGaugeRecover: 5, // 区間ミッション達成報酬：全ゲージ -5%
   missionFuelReserveMaxGauge: 50,
+
+  // --- 周回エンドレス難易度・ピット補給 ---
+  lapGaugeRateBonus: 0.15, // 周回ごとにゲージ増加率 +15% (1 + (lap - 1) * bonus)
+  lapTrafficIntervalFactor: 0.88, // 周回ごとに他車出現間隔を短縮 (下限 0.45)
+  lapStartGaugeRecover: 25, // 2周目以降の周回開始時ピット補給回復量
 
   // --- 称号システム判定しきい値 ---
   titleRules: {
@@ -174,6 +180,8 @@ export const CONFIG = {
   roadsideFacilityClearance: 102, // 施設周囲はこの距離だけ右側の木/街灯を非表示にする
 
   storageBestKey: 'drive_survival_best_km_v1',
+  storageBestLapsKey: 'gaman_drive_best_laps_v1',
+  storageBestClearTimeKey: 'gaman_drive_best_clear_sec_v1',
   storageMuteKey: 'gaman_drive_muted_v1',
   storageMeibutsuKey: 'gaman_drive_meibutsu_v1',
 

@@ -1,6 +1,6 @@
 /**
- * 日本縦断ルートデータ v2（route-japan.json と同一内容を静的ESモジュールとして同梱）
- * GitHub Pages 等のサブパス配信環境でも fetch 失敗なしで確実に読み込む。
+ * 日本縦断ルートデータ v3（route-japan.json と同一内容を静的ESモジュールとして同梱）
+ * 全20地点 × 3品（60種）の周回別名物ローテーションに対応。
  */
 export const ROUTE_JAPAN_DATA = {
   "checkpoints": [
@@ -11,6 +11,11 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "桜島",
       "landmarkModel": "海の向こうの大きな山型シルエット＋噴煙",
       "meibutsu": "黒豚とんかつ",
+      "meibutsuList": [
+        "黒豚とんかつ",
+        "さつま揚げ",
+        "白くま"
+      ],
       "order": 0,
       "prefecture": "鹿児島県",
       "start": true
@@ -22,6 +27,11 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "熊本城",
       "landmarkModel": "黒い天守閣（石垣＋黒壁の城）",
       "meibutsu": "からし蓮根",
+      "meibutsuList": [
+        "からし蓮根",
+        "馬刺し",
+        "いきなり団子"
+      ],
       "order": 1,
       "prefecture": "熊本県"
     },
@@ -32,6 +42,11 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "福岡タワー",
       "landmarkModel": "細長い銀色のタワー",
       "meibutsu": "辛子明太子",
+      "meibutsuList": [
+        "辛子明太子",
+        "博多ラーメン",
+        "もつ鍋"
+      ],
       "order": 2,
       "prefecture": "福岡県"
     },
@@ -42,6 +57,11 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "関門橋",
       "landmarkModel": "海にかかる吊り橋（2本の主塔）",
       "meibutsu": "ふぐ刺し",
+      "meibutsuList": [
+        "ふぐ刺し",
+        "瓦そば",
+        "うに"
+      ],
       "order": 3,
       "prefecture": "山口県"
     },
@@ -52,6 +72,11 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "原爆ドーム",
       "landmarkModel": "ドーム屋根の洋風建物",
       "meibutsu": "もみじ饅頭",
+      "meibutsuList": [
+        "もみじ饅頭",
+        "広島風お好み焼き",
+        "牡蠣"
+      ],
       "order": 4,
       "prefecture": "広島県"
     },
@@ -62,6 +87,11 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "岡山城",
       "landmarkModel": "黒い天守閣（烏城）",
       "meibutsu": "きびだんご",
+      "meibutsuList": [
+        "きびだんご",
+        "白桃",
+        "マスカット"
+      ],
       "order": 5,
       "prefecture": "岡山県"
     },
@@ -72,6 +102,11 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "姫路城",
       "landmarkModel": "白い天守閣（白壁・大きめに目立たせる）",
       "meibutsu": "神戸プリン",
+      "meibutsuList": [
+        "神戸プリン",
+        "神戸牛",
+        "明石焼き"
+      ],
       "order": 6,
       "prefecture": "兵庫県"
     },
@@ -82,6 +117,11 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "大阪城",
       "landmarkModel": "緑の屋根の天守閣",
       "meibutsu": "たこ焼き",
+      "meibutsuList": [
+        "たこ焼き",
+        "お好み焼き",
+        "豚まん"
+      ],
       "order": 7,
       "prefecture": "大阪府"
     },
@@ -92,6 +132,11 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "五重塔",
       "landmarkModel": "五重塔（細長い塔状の寺院建築）",
       "meibutsu": "八つ橋",
+      "meibutsuList": [
+        "八つ橋",
+        "抹茶パフェ",
+        "湯葉"
+      ],
       "order": 8,
       "prefecture": "京都府"
     },
@@ -102,6 +147,11 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "名古屋城",
       "landmarkModel": "緑の屋根の天守閣＋金のシャチホコ",
       "meibutsu": "手羽先",
+      "meibutsuList": [
+        "手羽先",
+        "味噌カツ",
+        "ひつまぶし"
+      ],
       "order": 9,
       "prefecture": "愛知県"
     },
@@ -112,6 +162,11 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "富士山",
       "landmarkModel": "雪冠の大きな山（遠景に大きく）",
       "meibutsu": "うなぎパイ",
+      "meibutsuList": [
+        "うなぎパイ",
+        "静岡おでん",
+        "桜えび"
+      ],
       "order": 10,
       "prefecture": "静岡県"
     },
@@ -122,6 +177,11 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "ランドマークタワー",
       "landmarkModel": "ひときわ高い高層ビル",
       "meibutsu": "シウマイ",
+      "meibutsuList": [
+        "シウマイ",
+        "肉まん",
+        "ハーバー"
+      ],
       "order": 11,
       "prefecture": "神奈川県"
     },
@@ -132,6 +192,11 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "スカイツリー",
       "landmarkModel": "細く高い電波塔",
       "meibutsu": "東京ばな奈",
+      "meibutsuList": [
+        "東京ばな奈",
+        "もんじゃ焼き",
+        "人形焼"
+      ],
       "order": 12,
       "prefecture": "東京都"
     },
@@ -142,6 +207,11 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "日光東照宮",
       "landmarkModel": "朱色の門（神社建築）",
       "meibutsu": "宇都宮餃子",
+      "meibutsuList": [
+        "宇都宮餃子",
+        "とちおとめ",
+        "レモン牛乳"
+      ],
       "order": 13,
       "prefecture": "栃木県"
     },
@@ -152,6 +222,11 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "磐梯山",
       "landmarkModel": "なだらかな山型シルエット",
       "meibutsu": "桃",
+      "meibutsuList": [
+        "桃",
+        "喜多方ラーメン",
+        "円盤餃子"
+      ],
       "order": 14,
       "prefecture": "福島県"
     },
@@ -162,6 +237,11 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "青葉城",
       "landmarkModel": "高台の城跡＋天守風の建物",
       "meibutsu": "牛タン",
+      "meibutsuList": [
+        "牛タン",
+        "ずんだ餅",
+        "笹かまぼこ"
+      ],
       "order": 15,
       "prefecture": "宮城県"
     },
@@ -172,6 +252,11 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "岩手山",
       "landmarkModel": "鋭い山型シルエット",
       "meibutsu": "盛岡冷麺",
+      "meibutsuList": [
+        "盛岡冷麺",
+        "わんこそば",
+        "じゃじゃ麺"
+      ],
       "order": 16,
       "prefecture": "岩手県"
     },
@@ -182,6 +267,11 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "アスパム",
       "landmarkModel": "三角形の高層ビル",
       "meibutsu": "りんご",
+      "meibutsuList": [
+        "りんご",
+        "せんべい汁",
+        "大間のまぐろ"
+      ],
       "order": 17,
       "prefecture": "青森県"
     },
@@ -193,6 +283,11 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "五稜郭タワー",
       "landmarkModel": "細いタワー＋星形の堀（上から見た形は看板で補足）",
       "meibutsu": "いか刺し",
+      "meibutsuList": [
+        "いか刺し",
+        "海鮮丼",
+        "塩ラーメン"
+      ],
       "order": 18,
       "prefecture": "北海道"
     },
@@ -204,11 +299,16 @@ export const ROUTE_JAPAN_DATA = {
       "landmark": "時計台",
       "landmarkModel": "白い小さい洋館＋時計塔",
       "meibutsu": "味噌ラーメン",
+      "meibutsuList": [
+        "味噌ラーメン",
+        "ジンギスカン",
+        "スープカレー"
+      ],
       "order": 19,
       "prefecture": "北海道"
     }
   ],
-  "note": "v2: 改善点17（距離の物差し統一）対応で cumulativeDisplayKm を追加。全行程258表示km（完走＝称号tiersの伝説級に相当）。実距離の比率は維持。landmarkModel は有名な建物を簡易3Dモデルで再現するための造形メモ。地名看板にランドマーク名も表示する想定。",
+  "note": "v3: 改善点21対応で meibutsuList（周回ごとの名物ローテーション、全20地点×3品＝60種）を追加。周回 n では meibutsuList[(n-1) % 3] がその周回の名物。meibutsu は1周目の値と同値。",
   "resultTieIn": {
     "goalTitle": "日本縦断制覇",
     "note": "到達地点と名物の収集数を結果画面とXシェア文面に反映する想定",

@@ -1,5 +1,5 @@
 import { CONFIG, worldMetersToDisplayKm } from './config.js';
-import { JapanRoute } from './route.js';
+import { JapanRoute, formatDuration } from './route.js';
 
 /**
  * 日本縦断ゴール・プレイスタイル・序盤限界ゲージ・距離の優先度順に称号と一言メッセージを評価する。
@@ -11,6 +11,7 @@ export function evaluateTitleAndMessage(
     stopCount = 0,
     gameOverKey = null,
     goalReached = false,
+    completedLaps = 0,
   },
   config = CONFIG
 ) {
@@ -18,10 +19,13 @@ export function evaluateTitleAndMessage(
   const km = Number(distance || 0).toFixed(1);
 
   // 優先度0: 日本縦断ゴール達成（最優先）
-  if (goalReached) {
+  if (goalReached || completedLaps >= 1) {
     return {
       title: config.routeGoalTitle || '日本縦断制覇',
-      message: `鹿児島から札幌まで完走！${km}km走破で日本縦断を成し遂げました！`,
+      message:
+        completedLaps >= 2
+          ? `日本縦断${completedLaps}周達成！累計${km}km走破の伝説ドライバー！`
+          : `鹿児島から札幌まで完走！${km}km走破で日本縦断を成し遂げました！`,
     };
   }
 
@@ -101,14 +105,21 @@ export function buildShareText(
 ) {
   const km = Number(distance || 0).toFixed(1);
   if (routeInfo) {
-    const locLabel = routeInfo.goalReached
-      ? `${routeInfo.reachedCity}ゴール！`
-      : `到達：${routeInfo.reachedCity}`;
-    const totalMb = routeInfo.totalMeibutsu || 20;
+    const completed = routeInfo.completedLaps || 0;
+    const locLabel =
+      completed >= 2
+        ? `${completed}周完走・${routeInfo.reachedCity}`
+        : routeInfo.goalReached
+          ? `${routeInfo.reachedCity}ゴール！`
+          : `到達：${routeInfo.reachedCity}`;
+    const totalMb = routeInfo.totalMeibutsu || 60;
+    const clearPart = routeInfo.firstClearTimeSec
+      ? `｜⏱${formatDuration(routeInfo.firstClearTimeSec)}`
+      : '';
     return [
       `🚗『${config.gameTitle}』`,
       `距離：${km}km（${locLabel}）`,
-      `名物：${routeInfo.meibutsuCount}/${totalMb}個｜🎯達成：${routeInfo.missionClearCount || 0}`,
+      `名物：${routeInfo.meibutsuCount}/${totalMb}個｜🎯達成：${routeInfo.missionClearCount || 0}${clearPart}`,
       `称号：${title}`,
       '',
       message,
@@ -140,7 +151,7 @@ export class DriveSurvivalGame {
       : null;
     this._visibleFacilities = [];
     this._events = [];
-    this._collectedOrderSet = new Set();
+    this._collectedMeibutsuKeys = new Set();
     this.reset('title');
   }
 
@@ -187,11 +198,15 @@ export class DriveSurvivalGame {
     this._enterElapsed = 0;
 
     this.goalReached = false;
+    this.lap = 1;
+    this.completedLaps = 0;
+    this.elapsedSec = 0;
+    this.firstClearTimeSec = null;
     this.currentCheckpointIndex = 0;
     this.lastEnteredPrefecture = this.route?.checkpoints[0]?.prefecture || null;
     this.inFerrySection = false;
     this.collectedMeibutsu = [];
-    this._collectedOrderSet.clear();
+    this._collectedMeibutsuKeys.clear();
     this._events.length = 0;
 
     // 区間ミッション & ランドマーク接近通知
@@ -204,7 +219,7 @@ export class DriveSurvivalGame {
     this._legStops = 0;
     this._legEnteredDanger = false;
     this._legCollectedMeibutsu = false;
-    this._lastLandmarkApproachOrder = 0;
+    this._lastLandmarkApproachIndex = 0;
 
     this._lastFacilityType = null;
     this._nextFacilityId = 1;
@@ -227,10 +242,52 @@ export class DriveSurvivalGame {
   start() {
     this.reset('driving');
     if (this.route) {
-      const p = this.route.getProgress(this.distance);
+      const p = this.route.getProgress(this.distance, this.lap);
       if (p.nextCheckpoint) {
-        this._startLegMission(p.currentCheckpoint, p.nextCheckpoint);
+        this._startLegMission(p.currentCheckpoint, p.nextCheckpoint, 0, 1);
       }
+    }
+  }
+
+  /**
+   * 1周目エンディング画面から「続けて走る」で周回エンドレスへ進む
+   */
+  continueNextLap() {
+    if (this.state !== 'ending' || !this.route) return false;
+    const recover = this.config.lapStartGaugeRecover ?? 25;
+    if (recover > 0) {
+      for (const key of Object.keys(this.gauges)) {
+        this.gauges[key] = Math.max(0, this.gauges[key] - recover);
+      }
+    }
+    this.distance = Math.max(
+      this.distance,
+      this.completedLaps * this.route.goalDisplayKm
+    );
+    this._advanceToNextLap('lap_start');
+    this.state = 'driving';
+    this.stopPhase = null;
+    return true;
+  }
+
+  _advanceToNextLap(eventType = 'lap_complete') {
+    this.lap += 1;
+    this.currentCheckpointIndex = 0;
+    this._lastLandmarkApproachIndex = 0;
+    this.inFerrySection = false;
+    const p = this.route.getProgress(this.distance, this.lap);
+    this.lastEnteredPrefecture = p.currentCheckpoint?.prefecture || null;
+
+    this._events.push({
+      type: eventType,
+      lap: this.lap,
+      completedLaps: this.completedLaps,
+      direction: p.direction,
+      startCheckpoint: p.currentCheckpoint,
+    });
+
+    if (p.nextCheckpoint) {
+      this._startLegMission(p.currentCheckpoint, p.nextCheckpoint, 0, 1);
     }
   }
 
@@ -418,15 +475,19 @@ export class DriveSurvivalGame {
     this.stopTargetWorldZ = Math.max(this.playerWorldZ, target.worldZ);
 
     if (this.route && (target.type === 'sa' || target.type === 'pa')) {
-      const cp = this.route.getCheckpointAtDistance(this.distance);
-      if (cp && cp.meibutsu && !this._collectedOrderSet.has(cp.order)) {
-        this._collectedOrderSet.add(cp.order);
+      const cp = this.route.getCheckpointAtDistance(this.distance, this.lap);
+      const mb = this.route.getMeibutsuForLap(cp, this.lap);
+      if (mb && !this._collectedMeibutsuKeys.has(mb.id)) {
+        this._collectedMeibutsuKeys.add(mb.id);
         const item = {
-          order: cp.order,
+          id: mb.id,
+          order: mb.order,
+          variantIndex: mb.variantIndex,
+          lap: this.lap,
           city: cp.city,
           prefecture: cp.prefecture,
           landmark: cp.landmark,
-          meibutsu: cp.meibutsu,
+          meibutsu: mb.name,
         };
         this.collectedMeibutsu.push(item);
         if (
@@ -485,23 +546,28 @@ export class DriveSurvivalGame {
   }
 
   get routeProgress() {
-    return this.route ? this.route.getProgress(this.distance) : null;
+    return this.route ? this.route.getProgress(this.distance, this.lap) : null;
   }
 
-  _startLegMission(fromCp, nextCp) {
+  _startLegMission(fromCp, nextCp, fromIndex = 0, targetIndex = 1) {
     if (!fromCp || !nextCp) {
       this.activeMission = null;
       return;
     }
 
     const c = this.config;
-    const legKm = nextCp.cumulativeDisplayKm - fromCp.cumulativeDisplayKm;
+    const legKm = Math.abs(
+      (nextCp.lapDisplayKm ?? nextCp.cumulativeDisplayKm) -
+        (fromCp.lapDisplayKm ?? fromCp.cumulativeDisplayKm)
+    );
     const maxGauge = Math.max(
       this.gauges.toilet,
       this.gauges.hunger,
       this.gauges.sleepy,
       this.gauges.fuel
     );
+    const activeMb =
+      fromCp.activeMeibutsu || this.route.getMeibutsuForLap(fromCp, this.lap);
 
     const candidates = [
       {
@@ -528,10 +594,14 @@ export class DriveSurvivalGame {
         label: `${nextCp.city}までノンストップ走破`,
       });
     }
-    if (fromCp.meibutsu && !this._collectedOrderSet.has(fromCp.order) && legKm >= 10) {
+    if (
+      activeMb &&
+      !this._collectedMeibutsuKeys.has(activeMb.id) &&
+      legKm >= 10
+    ) {
       candidates.push({
         type: 'collect_meibutsu',
-        label: `SA/PAで「${fromCp.meibutsu}」を入手`,
+        label: `SA/PAで「${activeMb.name}」を入手`,
       });
     }
 
@@ -551,6 +621,8 @@ export class DriveSurvivalGame {
     this.activeMission = {
       id: this._nextMissionId++,
       type: picked.type,
+      fromIndex,
+      targetIndex,
       fromOrder: fromCp.order,
       targetOrder: nextCp.order,
       targetCity: nextCp.city,
@@ -603,14 +675,15 @@ export class DriveSurvivalGame {
 
   _updateRouteProgress() {
     if (!this.route) return;
-    const p = this.route.getProgress(this.distance);
+    const p = this.route.getProgress(this.distance, this.lap);
 
+    const nextIdx = p.currentIndex + 1;
     if (
       p.nextCheckpoint &&
-      p.nextCheckpoint.order > this._lastLandmarkApproachOrder &&
+      nextIdx > this._lastLandmarkApproachIndex &&
       p.displayKmToNext <= 1.4
     ) {
-      this._lastLandmarkApproachOrder = p.nextCheckpoint.order;
+      this._lastLandmarkApproachIndex = nextIdx;
       this._events.push({
         type: 'landmark_approach',
         checkpoint: p.nextCheckpoint,
@@ -622,7 +695,7 @@ export class DriveSurvivalGame {
 
       if (
         this.activeMission &&
-        p.currentCheckpoint.order >= this.activeMission.targetOrder
+        p.currentIndex >= this.activeMission.targetIndex
       ) {
         this._evaluateLegMission();
       }
@@ -630,6 +703,7 @@ export class DriveSurvivalGame {
       this._events.push({
         type: 'checkpoint_reach',
         checkpoint: p.currentCheckpoint,
+        lap: this.lap,
       });
 
       if (
@@ -644,8 +718,13 @@ export class DriveSurvivalGame {
         });
       }
 
-      if (p.nextCheckpoint && !p.goalReached) {
-        this._startLegMission(p.currentCheckpoint, p.nextCheckpoint);
+      if (p.nextCheckpoint && !p.lapGoalReached) {
+        this._startLegMission(
+          p.currentCheckpoint,
+          p.nextCheckpoint,
+          p.currentIndex,
+          p.currentIndex + 1
+        );
       }
     }
 
@@ -658,7 +737,7 @@ export class DriveSurvivalGame {
       });
     } else if (this.inFerrySection && !p.inFerrySection) {
       this.inFerrySection = false;
-      if (!p.goalReached && p.currentCheckpoint) {
+      if (!p.lapGoalReached && p.currentCheckpoint) {
         this._events.push({
           type: 'ferry_exit',
           checkpoint: p.currentCheckpoint,
@@ -666,12 +745,35 @@ export class DriveSurvivalGame {
       }
     }
 
-    if (!this.goalReached && p.goalReached) {
-      this.goalReached = true;
-      this._events.push({
-        type: 'goal_reach',
-        checkpoint: this.route.goalCheckpoint,
-      });
+    if (p.lapGoalReached) {
+      if (this.activeMission) {
+        this._evaluateLegMission();
+      }
+      if (this.lap === 1 && !this.goalReached) {
+        this.goalReached = true;
+        this.completedLaps = 1;
+        this.firstClearTimeSec = this.elapsedSec;
+        this.state = 'ending';
+        this.stopPhase = null;
+        this._events.push({
+          type: 'goal_reach',
+          checkpoint: p.currentCheckpoint,
+          clearTimeSec: this.firstClearTimeSec,
+        });
+      } else if (this.lap >= 2) {
+        this.completedLaps = this.lap;
+        const recover = this.config.lapStartGaugeRecover ?? 25;
+        if (recover > 0) {
+          for (const key of Object.keys(this.gauges)) {
+            this.gauges[key] = Math.max(0, this.gauges[key] - recover);
+          }
+        }
+        this.distance = Math.max(
+          this.distance,
+          this.completedLaps * this.route.goalDisplayKm
+        );
+        this._advanceToNextLap('lap_complete');
+      }
     }
   }
 
@@ -683,6 +785,7 @@ export class DriveSurvivalGame {
         stopCount: this.stopCount,
         gameOverKey: this.gameOverKey,
         goalReached: this.goalReached || Boolean(progress?.goalReached),
+        completedLaps: this.completedLaps,
       },
       this.config
     );
@@ -694,13 +797,21 @@ export class DriveSurvivalGame {
     const { title, message } = this._evaluateTitleAndMessage(progress);
     const routeInfo = progress
       ? {
+          lap: this.lap,
+          completedLaps: this.completedLaps,
+          direction: progress.direction,
+          firstClearTimeSec: this.firstClearTimeSec,
+          elapsedSec: this.elapsedSec,
           goalReached,
           reachedCity: progress.currentCheckpoint.city,
           reachedPrefecture: progress.currentCheckpoint.prefecture,
           remainingDisplayKmToGoal: progress.remainingDisplayKmToGoal,
-          locationText: this.route.formatResultLocation(progress),
+          locationText: this.route.formatResultLocation(
+            progress,
+            this.completedLaps
+          ),
           meibutsuCount: this.collectedMeibutsu.length,
-          totalMeibutsu: this.route.totalCheckpoints,
+          totalMeibutsu: this.route.totalMeibutsuCount,
           collectedMeibutsu: this.collectedMeibutsu.slice(),
           missionClearCount: this.missionClearCount,
           missionAttemptCount: this.missionAttemptCount,
@@ -718,6 +829,10 @@ export class DriveSurvivalGame {
         routeInfo
       ),
       distance: this.distance,
+      lap: this.lap,
+      completedLaps: this.completedLaps,
+      firstClearTimeSec: this.firstClearTimeSec,
+      elapsedSec: this.elapsedSec,
       collisionCount: this.collisionCount,
       stopCount: this.stopCount,
       missionClearCount: this.missionClearCount,
@@ -729,7 +844,15 @@ export class DriveSurvivalGame {
   }
 
   update(dt, deltaWorldZ = null) {
-    if (this.state === 'title' || this.state === 'gameover') return;
+    if (
+      this.state === 'title' ||
+      this.state === 'ending' ||
+      this.state === 'gameover'
+    ) {
+      return;
+    }
+
+    this.elapsedSec += dt;
 
     const dz =
       deltaWorldZ !== null
@@ -776,9 +899,13 @@ export class DriveSurvivalGame {
         : this.config.speedKmPerSec * dt;
     this.distance += kmGain;
 
+    const mult = this.config.gaugeRateMultiplier ?? 1.0;
+    const lapScale =
+      1 + (this.lap - 1) * (this.config.lapGaugeRateBonus ?? 0.15);
     const ramp = 1 + this.distance * this.config.rampPerKm;
     for (const key of Object.keys(this.gauges)) {
-      this.gauges[key] += this.config.gaugeRates[key] * ramp * dt;
+      this.gauges[key] +=
+        this.config.gaugeRates[key] * mult * lapScale * ramp * dt;
       if (this.gauges[key] >= this.config.warnThreshold) {
         this._legEnteredDanger = true;
         if (this.activeMission?.type === 'no_danger' && this.activeMission.status === 'active') {

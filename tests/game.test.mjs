@@ -388,6 +388,8 @@ test('ROUTE_JAPAN_DATA matches route-japan.json v2 and JapanRoute uses 258km dis
   );
   const route = new JapanRoute(ROUTE_JAPAN_DATA);
   assert(route.totalCheckpoints === 20, '20 checkpoints loaded');
+  assert(route.totalMeibutsuCount === 60, '60 total meibutsu items across 3 laps');
+  assert(route.getAllMeibutsuEntries().length === 60, '60 flat meibutsu entries');
   assertClose(route.goalDisplayKm, 258, 1e-6, 'Sapporo goal at 258 display km');
 
   const atZero = route.getProgress(0);
@@ -515,7 +517,8 @@ test('leg missions grant bonus recovery on success and apply zero penalty on fai
   let events = game.consumeEvents();
   assert(game.missionClearCount === 1, 'missionClearCount increments on success');
   assert(events.some((e) => e.type === 'mission_clear'), 'emits mission_clear');
-  assertClose(game.gauges.toilet, 40 - CONFIG.missionBonusGaugeRecover, 0.5, 'bonus reduces gauges');
+  assertClose(CONFIG.missionBonusGaugeRecover, 5, 1e-6, 'mission reward configured to -5%');
+  assertClose(game.gauges.toilet, 40 - 5, 0.6, 'bonus reduces gauges by 5%');
 
   // Now test failure has NO penalty
   const prevMission = game.activeMission;
@@ -555,7 +558,10 @@ test('goalReached grants Priority 0 title and result/share reflect location, mei
   midGame.gauges.fuel = 99.9;
   midGame.missionClearCount = 2;
   midGame.collectedMeibutsu.push({
+    id: '4:0',
     order: 4,
+    variantIndex: 0,
+    lap: 1,
     city: '広島',
     prefecture: '広島県',
     landmark: '原爆ドーム',
@@ -569,16 +575,17 @@ test('goalReached grants Priority 0 title and result/share reflect location, mei
   );
   assert(
     midSummary.shareText.includes('到達：広島') &&
-      midSummary.shareText.includes('名物：1/20個') &&
+      midSummary.shareText.includes('名物：1/60個') &&
       midSummary.shareText.includes('🎯達成：2'),
-    'shareText includes reached city, meibutsu count, and mission clear count'
+    'shareText includes reached city, 60-total meibutsu count, and mission clear count'
   );
 
-  // Goal reached result (258 display km)
+  // Goal reached result (258 display km -> enters ending first, then gameover summary)
   const goalGame = new DriveSurvivalGame(CONFIG, () => 0.5, ROUTE_JAPAN_DATA);
   goalGame.start();
   goalGame.distance = 259.0;
   goalGame.update(0.05, 0);
+  assert(goalGame.state === 'ending', 'entering ending on first goal completion');
   goalGame.state = 'gameover';
   goalGame.gameOverKey = 'sleepy';
   const goalSummary = goalGame.getResultSummary();
@@ -588,6 +595,137 @@ test('goalReached grants Priority 0 title and result/share reflect location, mei
       goalSummary.shareText.includes('称号：日本縦断制覇'),
     'goal shareText includes Sapporo goal and special title'
   );
+});
+
+test('gaugeRateMultiplier (+20%) scales all gauge rates uniformly while preserving ratios', () => {
+  assertClose(CONFIG.gaugeRateMultiplier, 1.2, 1e-9, 'CONFIG multiplier is 1.2 (+20%)');
+
+  const baseConfig = { ...CONFIG, gaugeRateMultiplier: 1.0, rampPerKm: 0 };
+  const boostedConfig = { ...CONFIG, rampPerKm: 0 };
+
+  const gBase = new DriveSurvivalGame(baseConfig, () => 0.5);
+  const gBoosted = new DriveSurvivalGame(boostedConfig, () => 0.5);
+  gBase.start();
+  gBoosted.start();
+  gBase.update(1.0);
+  gBoosted.update(1.0);
+
+  for (const k of Object.keys(CONFIG.gaugeRates)) {
+    assertClose(
+      gBoosted.gauges[k] / gBase.gauges[k],
+      1.2,
+      1e-6,
+      `${k} rate scaled by 1.2x`
+    );
+  }
+  assertClose(
+    gBoosted.gauges.toilet / gBoosted.gauges.sleepy,
+    CONFIG.gaugeRates.toilet / CONFIG.gaugeRates.sleepy,
+    1e-6,
+    'ratio between gauges preserved'
+  );
+});
+
+test('1st lap triggers ending with clear time, continueNextLap reverses route & scales difficulty, 2nd lap continues to 3rd', () => {
+  const game = new DriveSurvivalGame(CONFIG, () => 0.5, ROUTE_JAPAN_DATA);
+  game.start();
+  game.elapsedSec = 412.5;
+  game.gauges = { toilet: 60, hunger: 50, sleepy: 40, fuel: 55 };
+  game.distance = 258.2;
+  game.update(0.05, 0);
+
+  assert(game.state === 'ending', '1st completion enters ending state');
+  assert(game.completedLaps === 1, '1 lap completed');
+  assert(game.firstClearTimeSec > 412, 'firstClearTimeSec recorded');
+  const endEvents = game.consumeEvents();
+  assert(endEvents.some((e) => e.type === 'goal_reach'), 'emits goal_reach');
+
+  // Calling update during ending must not advance
+  const frozenDist = game.distance;
+  game.update(1.0);
+  assertClose(game.distance, frozenDist, 1e-9, 'frozen during ending');
+
+  // Continue into lap 2 (Sapporo -> Kagoshima reverse)
+  const toiletAtEnding = game.gauges.toilet;
+  assert(game.continueNextLap() === true, 'continueNextLap transitions to driving');
+  assert(game.state === 'driving' && game.lap === 2, 'now driving lap 2');
+  assertClose(
+    game.gauges.toilet,
+    toiletAtEnding - CONFIG.lapStartGaugeRecover,
+    1e-6,
+    'lap pit recover (-25%) applied'
+  );
+
+  let prog = game.routeProgress;
+  assert(prog.direction === 'reverse', 'lap 2 direction is reverse');
+  assert(prog.currentCheckpoint.city === '札幌', 'lap 2 starts at Sapporo');
+  assert(prog.nextCheckpoint.city === '函館', 'lap 2 next city is Hakodate');
+  assertClose(
+    prog.displayKmToNext,
+    25 - (game.distance - 258),
+    1e-6,
+    '25km minus overshoot from Sapporo to Hakodate'
+  );
+  assert(prog.inFerrySection === false, 'not in ferry before Hakodate');
+
+  // Reverse ferry strictly between Hakodate (258+25=283) and Aomori (258+39=297)
+  game.distance = 284;
+  game.update(0.01, 0);
+  assert(game.inFerrySection === true, 'in reverse ferry between Hakodate and Aomori');
+  game.distance = 298;
+  game.update(0.01, 0);
+  assert(game.inFerrySection === false, 'exited reverse ferry upon reaching Aomori');
+
+  // Lap 2 difficulty scales gauge rate by 1 + lapGaugeRateBonus
+  const lap1Test = new DriveSurvivalGame({ ...CONFIG, rampPerKm: 0 }, () => 0.5, ROUTE_JAPAN_DATA);
+  const lap2Test = new DriveSurvivalGame({ ...CONFIG, rampPerKm: 0 }, () => 0.5, ROUTE_JAPAN_DATA);
+  lap1Test.start();
+  lap2Test.start();
+  lap2Test.lap = 2;
+  lap1Test.update(1.0, 0);
+  lap2Test.update(1.0, 0);
+  assertClose(
+    lap2Test.gauges.toilet / lap1Test.gauges.toilet,
+    1 + CONFIG.lapGaugeRateBonus,
+    1e-6,
+    'lap 2 gauge growth scales by lapGaugeRateBonus'
+  );
+
+  // Completing lap 2 seamlessly transitions into lap 3 (forward: Kagoshima -> Sapporo)
+  game.distance = 516.2;
+  game.update(0.01, 0);
+  assert(game.completedLaps === 2, '2 laps completed');
+  assert(game.lap === 3 && game.state === 'driving', 'auto advances into lap 3 driving');
+  prog = game.routeProgress;
+  assert(prog.direction === 'forward' && prog.currentCheckpoint.city === '鹿児島', 'lap 3 flips back forward from Kagoshima');
+});
+
+test('meibutsuList rotates per lap across all 3 variants and keeps unique IDs across laps', () => {
+  const game = new DriveSurvivalGame(CONFIG, () => 0.5, ROUTE_JAPAN_DATA);
+  game.start();
+  game.setPlayerLane(1);
+
+  const stopAtHiroshimaSA = (lapNum, totalKm) => {
+    game.lap = lapNum;
+    game.distance = totalKm;
+    game.update(0.01, 0);
+    const pz = game.playerWorldZ;
+    game.scheduledFacilities = [
+      { ...CONFIG.facilities[0], id: 100 + lapNum, worldZ: pz + 10, visited: false, missed: false },
+    ];
+    assert(game.tryStop() === true, `stopped at SA in lap ${lapNum}`);
+    game.completeFacilityExit();
+  };
+
+  stopAtHiroshimaSA(1, 58); // Forward Hiroshima -> もみじ饅頭
+  stopAtHiroshimaSA(2, 258 + (258 - 57) + 1); // Reverse Hiroshima -> 広島風お好み焼き
+  stopAtHiroshimaSA(3, 516 + 58); // Lap 3 Hiroshima -> 牡蠣
+  stopAtHiroshimaSA(4, 774 + (258 - 57) + 1); // Lap 4 wraps to 4:0 (already collected!)
+
+  assert(game.collectedMeibutsu.length === 3, 'collected all 3 Hiroshima variants across laps without duplicate on lap 4');
+  assert(game.collectedMeibutsu[0].meibutsu === 'もみじ饅頭', 'lap 1 variant');
+  assert(game.collectedMeibutsu[1].meibutsu === '広島風お好み焼き', 'lap 2 variant');
+  assert(game.collectedMeibutsu[2].meibutsu === '牡蠣', 'lap 3 variant');
 });
 
 test('SoundEngine replay flow recovers from idle spam and interrupted AudioContext', () => {

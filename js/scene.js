@@ -99,9 +99,11 @@ export class ThreeDriveScene {
     this._visibleLandmarks = [];
     this._route = null;
     this._landmarkCheckpoints = [];
+    this._landmarkMeshesByOrder = new Map();
+    this._lastRenderLap = 1;
     this._lastDistSignKey = '';
-    this._lastBorderSignOrder = -1;
-    this._lastLandmarkSignOrder = -1;
+    this._lastBorderSignOrder = '';
+    this._lastLandmarkSignOrder = '';
     this._idleMotion = {
       deltaWorldZ: 0,
       collided: false,
@@ -142,9 +144,10 @@ export class ThreeDriveScene {
     this.nextTrafficIn = 1.1;
 
     this._ferryBlend = 0;
+    this._lastRenderLap = 1;
     this._lastDistSignKey = '';
-    this._lastBorderSignOrder = -1;
-    this._lastLandmarkSignOrder = -1;
+    this._lastBorderSignOrder = '';
+    this._lastLandmarkSignOrder = '';
     if (this._skyLandColor && this.groundMat) {
       this.scene.background.copy(this._skyLandColor);
       this.scene.fog.color.copy(this._skyLandColor);
@@ -158,6 +161,27 @@ export class ThreeDriveScene {
 
     this._spawnTrafficAt(140, -1);
     this._spawnTrafficAt(225, 1);
+  }
+
+  /**
+   * 1周目エンディング等から次周へ再開する際のシーン整理
+   */
+  prepareNextLap() {
+    this._ferryBlend = 0;
+    this._lastDistSignKey = '';
+    this._lastBorderSignOrder = '';
+    this._lastLandmarkSignOrder = '';
+    if (this._skyLandColor && this.groundMat) {
+      this.scene.background.copy(this._skyLandColor);
+      this.scene.fog.color.copy(this._skyLandColor);
+      this.groundMat.color.copy(this._groundLandColor);
+    }
+    const pz = this.distance + this.config.playerCarZ;
+    for (const car of this.trafficPool) {
+      if (car.active && Math.abs(car.worldZ - pz) < 60) {
+        car.active = false;
+      }
+    }
   }
 
   resize(width, height) {
@@ -448,9 +472,11 @@ export class ThreeDriveScene {
       entry.mesh.geometry.dispose();
     }
     this._landmarkCheckpoints = [];
+    this._landmarkMeshesByOrder.clear();
+    this._lastRenderLap = 1;
     this._lastDistSignKey = '';
-    this._lastBorderSignOrder = -1;
-    this._lastLandmarkSignOrder = -1;
+    this._lastBorderSignOrder = '';
+    this._lastLandmarkSignOrder = '';
 
     if (!route) return;
 
@@ -465,26 +491,20 @@ export class ThreeDriveScene {
       this.landmarkRoot.add(mesh);
 
       const isFarMount = cp.landmark === '富士山' || cp.landmark === '桜島';
-      const gameKm =
-        cp.cumulativeDisplayKm !== undefined
-          ? cp.cumulativeDisplayKm
-          : cp.cumulativeRealKm / route.realKmPerDisplayKm;
-      const gameWorldZ =
-        displayKmToWorldMeters(gameKm, c) + c.playerCarZ + 12;
       const lateralOffset = isFarMount
         ? c.landmarkFarLateralOffset || 42.0
         : i % 2 === 0
           ? c.landmarkLateralOffset
           : c.landmarkAltLateralOffset;
 
-      this._landmarkCheckpoints.push({
+      const entry = {
         checkpoint: cp,
-        prevPrefecture: i > 0 ? checkpoints[i - 1].prefecture : cp.prefecture,
         mesh,
-        gameWorldZ,
         lateralOffset,
         isFarMount,
-      });
+      };
+      this._landmarkCheckpoints.push(entry);
+      this._landmarkMeshesByOrder.set(cp.order, entry);
     }
   }
 
@@ -632,9 +652,14 @@ export class ThreeDriveScene {
       this.nextTrafficIn -= dt;
       if (this.nextTrafficIn <= 0) {
         this._spawnTrafficAt(this.distance + c.trafficSpawnDist);
+        const lapFactor = Math.max(
+          0.45,
+          Math.pow(c.lapTrafficIntervalFactor || 0.88, Math.max(0, (game.lap || 1) - 1))
+        );
         this.nextTrafficIn =
-          c.trafficIntervalMin +
-          Math.random() * (c.trafficIntervalMax - c.trafficIntervalMin);
+          (c.trafficIntervalMin +
+            Math.random() * (c.trafficIntervalMax - c.trafficIntervalMin)) *
+          lapFactor;
       }
     }
 
@@ -903,55 +928,79 @@ export class ThreeDriveScene {
       im.instanceMatrix.needsUpdate = true;
     }
 
-    // 3.5 全20チェックポイントの有名建物（ランドマーク）更新（左側背景へ大きく配置）
-    const gameDistWorldZ = displayKmToWorldMeters(game.distance || 0, c);
+    // 3.5 全20チェックポイントの有名建物（ランドマーク）更新（周回反転に対応）
     const visLandmarks = this._visibleLandmarks;
     visLandmarks.length = 0;
 
     for (let i = 0; i < this._landmarkCheckpoints.length; i++) {
-      const lm = this._landmarkCheckpoints[i];
-      const rel = lm.gameWorldZ - gameDistWorldZ;
-      if (rel > -30 && rel < c.roadFarZ + 25) {
-        const wz = d + rel;
-        lm.mesh.position.set(
-          this.roadCenterAtRel(rel) - (roadHalf + lm.lateralOffset),
-          0,
-          -rel
-        );
-        lm.mesh.rotation.y =
-          curveHeadingAt(wz, c) + (lm.isFarMount ? 0.08 : Math.PI * 0.14);
-        lm.mesh.visible = true;
-        visLandmarks.push(rel);
-      } else {
-        lm.mesh.visible = false;
-      }
+      this._landmarkCheckpoints[i].mesh.visible = false;
     }
 
-    // 3.6 ご当地・距離標 / 県境・フェリー / ランドマーク名前看板（左路肩）
-    if (routeProgress) {
-      let activeBorder = null;
-      let activeLandmarkSign = null;
+    if (this._route && routeProgress) {
+      const lap = routeProgress.lap || 1;
+      if (lap !== this._lastRenderLap) {
+        this._lastRenderLap = lap;
+        this._lastDistSignKey = '';
+        this._lastBorderSignOrder = '';
+        this._lastLandmarkSignOrder = '';
+      }
+
+      const lapCps = this._route.getLapCheckpoints(lap);
+      const lapDistWorldZ = displayKmToWorldMeters(
+        routeProgress.lapDisplayKm || 0,
+        c
+      );
       const lmSignOffset = c.landmarkSignOffset || 65;
 
-      for (let i = 0; i < this._landmarkCheckpoints.length; i++) {
-        const entry = this._landmarkCheckpoints[i];
-        const cpRel = entry.gameWorldZ - 12 - gameDistWorldZ;
-        if (!activeBorder && cpRel > -10 && cpRel < c.roadFarZ) {
-          activeBorder = { entry, cpRel };
+      let activeBorder = null;
+      let activeLandmarkSign = null;
+
+      for (let i = 0; i < lapCps.length; i++) {
+        const cp = lapCps[i];
+        const lmWorldZ =
+          displayKmToWorldMeters(cp.lapDisplayKm, c) + c.playerCarZ + 12;
+        const rel = lmWorldZ - lapDistWorldZ;
+        const entry = this._landmarkMeshesByOrder.get(cp.order);
+
+        if (entry && rel > -30 && rel < c.roadFarZ + 25) {
+          const wz = d + rel;
+          entry.mesh.position.set(
+            this.roadCenterAtRel(rel) - (roadHalf + entry.lateralOffset),
+            0,
+            -rel
+          );
+          entry.mesh.rotation.y =
+            curveHeadingAt(wz, c) + (entry.isFarMount ? 0.08 : Math.PI * 0.14);
+          entry.mesh.visible = true;
+          visLandmarks.push(rel);
         }
-        const lmSignRel = entry.gameWorldZ - lmSignOffset - gameDistWorldZ;
+
+        const cpRel = lmWorldZ - 12 - lapDistWorldZ;
+        if (!activeBorder && i > 0 && cpRel > -10 && cpRel < c.roadFarZ) {
+          activeBorder = {
+            cp,
+            prevCp: lapCps[i - 1],
+            cpRel,
+          };
+        }
+        const lmSignRel = lmWorldZ - lmSignOffset - lapDistWorldZ;
         if (!activeLandmarkSign && lmSignRel > -10 && lmSignRel < c.roadFarZ) {
-          activeLandmarkSign = { entry, lmSignRel };
+          activeLandmarkSign = { cp, lmSignRel };
         }
       }
 
-      if (activeBorder && activeBorder.entry.checkpoint.order > 0) {
-        const { entry, cpRel } = activeBorder;
-        const cp = entry.checkpoint;
-        if (this._lastBorderSignOrder !== cp.order) {
-          this._lastBorderSignOrder = cp.order;
-          const isFerry = Boolean(cp.ferryFromPrevious);
-          const isPrefChange = cp.prefecture !== entry.prevPrefecture;
+      // 3.6 ご当地・距離標 / 県境・フェリー / ランドマーク名前看板（左路肩）
+      if (activeBorder) {
+        const { cp, prevCp, cpRel } = activeBorder;
+        const borderKey = `${lap}:${cp.order}`;
+        if (this._lastBorderSignOrder !== borderKey) {
+          this._lastBorderSignOrder = borderKey;
+          const isFerry =
+            routeProgress.direction === 'forward'
+              ? Boolean(cp.ferryFromPrevious)
+              : Boolean(prevCp?.ferryFromPrevious);
+          const isPrefChange = cp.prefecture !== prevCp?.prefecture;
+          const mbName = cp.activeMeibutsu?.name || cp.meibutsu;
           updateRouteSignTexture(
             this.borderSign.canvas,
             this.borderSign.texture,
@@ -967,7 +1016,7 @@ export class ThreeDriveScene {
                 : isPrefChange
                   ? this._route.formatPrefectureEnter(cp.prefecture)
                   : `${cp.city}エリア進入`,
-              subText: `名勝: ${cp.landmark} / 名物: ${cp.meibutsu}`,
+              subText: `名勝: ${cp.landmark} / 名物: ${mbName}`,
             }
           );
         }
@@ -983,10 +1032,10 @@ export class ThreeDriveScene {
       }
 
       if (activeLandmarkSign) {
-        const { entry, lmSignRel } = activeLandmarkSign;
-        const cp = entry.checkpoint;
-        if (this._lastLandmarkSignOrder !== cp.order) {
-          this._lastLandmarkSignOrder = cp.order;
+        const { cp, lmSignRel } = activeLandmarkSign;
+        const lmKey = `${lap}:${cp.order}`;
+        if (this._lastLandmarkSignOrder !== lmKey) {
+          this._lastLandmarkSignOrder = lmKey;
           updateRouteSignTexture(
             this.landmarkSign.canvas,
             this.landmarkSign.texture,
@@ -1031,13 +1080,16 @@ export class ThreeDriveScene {
         const boardMain = this._route.formatDistanceBoard(routeProgress);
         const topTxt = routeProgress.inFerrySection
           ? '⛴ 海上フェリー航路'
-          : routeProgress.goalReached
+          : routeProgress.lapGoalReached
             ? '🏆 日本縦断達成'
-            : '高速道路案内';
+            : `${lap}周目 案内`;
+        const mbLabel =
+          routeProgress.currentMeibutsu?.name ||
+          routeProgress.currentCheckpoint.meibutsu;
         const subTxt = routeProgress.nextCheckpoint
-          ? `名物: ${routeProgress.currentCheckpoint.meibutsu} / 次: ${routeProgress.nextCheckpoint.landmark}`
+          ? `名物: ${mbLabel} / 次: ${routeProgress.nextCheckpoint.landmark}`
           : `全行程 258km 走破！`;
-        const signKey = `${topTxt}|${boardMain}|${subTxt}`;
+        const signKey = `${lap}|${topTxt}|${boardMain}|${subTxt}`;
         if (this._lastDistSignKey !== signKey) {
           this._lastDistSignKey = signKey;
           updateRouteSignTexture(

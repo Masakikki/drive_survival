@@ -1,0 +1,576 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>ドライブサバイバル - Three.js 3Dプロトタイプ</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  body { font-family: system-ui, sans-serif; background: #101418; color: #f2f5f7; padding: 12px; max-width: 480px; margin: 0 auto; }
+  h1 { font-size: 20px; text-align: center; margin: 6px 0 2px; }
+  .sub { text-align: center; color: #9fb0bc; font-size: 12px; margin-bottom: 10px; }
+  #threeContainer { width: 100%; aspect-ratio: 360 / 420; background: #87b5d9; border-radius: 12px; overflow: hidden; touch-action: none; }
+  #threeContainer canvas { display: block; width: 100% !important; height: 100% !important; }
+  .load-error { display: none; background: #3d1d27; color: #ffb3c2; border-radius: 12px; padding: 12px; font-size: 13px; margin-top: 8px; text-align: center; }
+  .hud { display: flex; justify-content: space-between; align-items: baseline; margin: 10px 2px 6px; }
+  .distance { font-size: 26px; font-weight: 700; }
+  .distance small { font-size: 13px; color: #9fb0bc; }
+  .status-line { font-size: 13px; color: #ffd166; text-align: right; }
+  .gauge { margin-bottom: 8px; }
+  .gauge-head { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 3px; }
+  .bar { height: 13px; background: #2a3540; border-radius: 7px; overflow: hidden; }
+  .bar > div { height: 100%; width: 0%; background: #4caf7d; border-radius: 7px; transition: width .2s linear, background .2s; }
+  .bar > div.warn { background: #ffd166; }
+  .bar > div.danger { background: #ef476f; }
+  .controls { display: flex; gap: 8px; margin-top: 12px; }
+  .controls button { flex: 1; border: none; border-radius: 12px; padding: 16px 4px; font-size: 17px; font-weight: 700; cursor: pointer; touch-action: manipulation; background: #2a3540; color: #f2f5f7; }
+  #stopBtn { flex: 1.6; background: #ffd166; color: #222; }
+  #stopBtn:disabled { background: #3a4652; color: #7e8b96; cursor: default; }
+  .facility-line { text-align: center; font-size: 13px; color: #c8d4dd; min-height: 18px; margin-top: 8px; }
+  .gameover { text-align: center; background: #3d1d27; border-radius: 12px; padding: 16px; margin-top: 12px; }
+  .gameover .reason { font-size: 18px; font-weight: 700; color: #ef476f; }
+  .gameover .score { font-size: 15px; margin-top: 6px; }
+  #restartBtn { width: 100%; border: none; border-radius: 12px; padding: 14px; font-size: 16px; font-weight: 700; background: #4caf7d; color: #fff; margin-top: 10px; cursor: pointer; }
+  .hidden { display: none; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.160.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<h1>ドライブサバイバル 3D (Three.js)</h1>
+<p class="sub">◀ ▶ で車線変更 ／ 施設の看板が来たら「止まる」</p>
+
+<div id="threeContainer"></div>
+<div class="load-error" id="loadError">Three.js の読み込みに失敗しました。通信環境を確認して再読み込みしてください。</div>
+
+<div class="hud">
+  <div class="distance"><span id="distance">0.0</span> <small>km</small></div>
+  <div class="status-line" id="statusLine">走行中…</div>
+</div>
+
+<div id="gauges"></div>
+<div class="facility-line" id="facilityLine"></div>
+
+<div class="controls">
+  <button id="leftBtn">◀ 左</button>
+  <button id="stopBtn" disabled>止まる</button>
+  <button id="rightBtn">右 ▶</button>
+</div>
+
+<div class="gameover hidden" id="gameoverBox">
+  <div class="reason" id="gameoverReason"></div>
+  <div class="score" id="gameoverScore"></div>
+  <button id="restartBtn">もう一度走る</button>
+</div>
+
+<script>
+  // Three.js（モジュール）が一定時間で起動しなければ読み込み失敗を表示
+  setTimeout(() => { if (!window.__threeReady) document.getElementById('loadError').style.display = 'block'; }, 5000);
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+/* ===== 調整用パラメータ（手触り調整はここだけ触る） ===== */
+const CONFIG = {
+  // --- ゲージ系（v1〜v3と同じ） ---
+  speedKmPerSec: 2.0,
+  gaugeMax: 100,
+  warnThreshold: 70,
+  gaugeRates: { toilet: 1.1, hunger: 0.8, sleepy: 0.6, fuel: 0.9 },
+  rampPerKm: 0.001,
+  facilityIntervalMin: 4,
+  facilityIntervalMax: 8,
+  facilityWindowSec: 5,
+  stopDurationSec: 3,
+  facilities: [
+    { type: 'sa',   name: 'サービスエリア', short: 'SA', recover: { toilet: 70, hunger: 60, sleepy: 40, fuel: 0 } },
+    { type: 'conv', name: 'コンビニ',       short: 'コンビニ', recover: { toilet: 70, hunger: 50, sleepy: 0, fuel: 0 } },
+    { type: 'gas',  name: 'ガソリンスタンド', short: 'GS', recover: { toilet: 30, hunger: 0, sleepy: 0, fuel: 100 } },
+    { type: 'pa',   name: 'パーキングエリア', short: 'PA', recover: { toilet: 70, hunger: 0, sleepy: 60, fuel: 0 } },
+  ],
+  gaugeLabels: { toilet: '🚻 トイレ', hunger: '🍙 空腹', sleepy: '😴 眠気', fuel: '⛽ ガソリン不足' },
+  gameOverReasons: {
+    toilet: 'トイレが限界…！', hunger: 'お腹が空きすぎて力尽きた…',
+    sleepy: '眠気に負けてしまった…', fuel: 'ガス欠で止まってしまった…',
+  },
+  collisionGaugePenalty: 6,
+  // --- Three.js 3D系（単位はメートル相当） ---
+  viewW: 360, viewH: 420,
+  laneWidth: 3,                // 1車線の幅（道路幅 = laneWidth × 3）
+  carWidth: 1.65,              // 車幅（車線幅の0.55）
+  segmentLength: 5,            // 道路セグメントの長さ（短いほどカーブが滑らか）
+  segmentCount: 84,            // 表示セグメント数（視界 約420）
+  scrollSpeed: 30,             // 自車の進行速度（単位/秒）
+  trafficSpeed: 12,            // 他車の進行速度（同方向・遅い）
+  steerSpeed: 2.4,             // 左右移動（車線/秒）
+  curveAmp: 7,                 // カーブの振れ幅
+  curveFreq: 0.006,            // カーブの周期（小さいほど緩やか）
+  trafficIntervalMin: 1.4,
+  trafficIntervalMax: 3.0,
+  trafficColors: [0x7fb2d9, 0xd9c07f, 0xb5d97f, 0xd97fb0, 0xc0c8ce],
+  cameraHeight: 3.4,
+  cameraBack: 7.5,             // 自車からカメラまでの距離
+  signDistanceFar: 300,        // 施設看板が出てくる距離
+};
+
+/* ===== コアロジック1: ゲージと施設（v1〜v3と同じ） ===== */
+class DriveSurvivalGame {
+  constructor(config) { this.config = config; this.reset(); }
+  reset() {
+    this.distance = 0;
+    this.gauges = { toilet: 0, hunger: 0, sleepy: 0, fuel: 0 };
+    this.state = 'driving';
+    this.gameOverKey = null;
+    this.facility = null;
+    this.facilityTimer = 0;
+    this.nextFacilityIn = this._randomInterval();
+    this.stopTimer = 0;
+  }
+  _randomInterval() {
+    const c = this.config;
+    return c.facilityIntervalMin + Math.random() * (c.facilityIntervalMax - c.facilityIntervalMin);
+  }
+  _spawnFacility() {
+    const list = this.config.facilities;
+    this.facility = list[Math.floor(Math.random() * list.length)];
+    this.facilityTimer = this.config.facilityWindowSec;
+  }
+  tryStop() {
+    if (this.state !== 'driving' || !this.facility) return false;
+    for (const key of Object.keys(this.gauges)) {
+      this.gauges[key] = Math.max(0, this.gauges[key] - (this.facility.recover[key] || 0));
+    }
+    this.facility = null;
+    this.state = 'stopped';
+    this.stopTimer = this.config.stopDurationSec;
+    return true;
+  }
+  applyCollision() {
+    for (const key of Object.keys(this.gauges)) {
+      this.gauges[key] = Math.min(this.config.gaugeMax, this.gauges[key] + this.config.collisionGaugePenalty);
+    }
+  }
+  update(dt) {
+    if (this.state === 'gameover') return;
+    if (this.state === 'stopped') {
+      this.stopTimer -= dt;
+      if (this.stopTimer <= 0) { this.state = 'driving'; this.nextFacilityIn = this._randomInterval(); }
+      return;
+    }
+    this.distance += this.config.speedKmPerSec * dt;
+    const ramp = 1 + this.distance * this.config.rampPerKm;
+    for (const key of Object.keys(this.gauges)) {
+      this.gauges[key] += this.config.gaugeRates[key] * ramp * dt;
+      if (this.gauges[key] >= this.config.gaugeMax) {
+        this.gauges[key] = this.config.gaugeMax;
+        this.state = 'gameover'; this.gameOverKey = key;
+      }
+    }
+    if (this.facility) {
+      this.facilityTimer -= dt;
+      if (this.facilityTimer <= 0) { this.facility = null; this.nextFacilityIn = this._randomInterval(); }
+    } else {
+      this.nextFacilityIn -= dt;
+      if (this.nextFacilityIn <= 0) this._spawnFacility();
+    }
+  }
+}
+
+/* ===== コアロジック2: Three.js 3Dシーン（本体へ移植しやすいよう独立） =====
+   道路はセグメントの集合。カーブは curveOffsetAt(worldZ) の1関数で決まり、
+   道路・他車・看板・路側物すべてが同じ関数に従うので車線からズレない。 */
+class ThreeDriveScene {
+  constructor(container, config) {
+    this.config = config;
+    this.distance = 0;         // 進んだ距離（ワールド単位）
+    this.speed = 0;
+    this.playerLane = 0;       // 自車の横位置（車線単位: -1/0/+1 が車線中央）
+    this.steerDir = 0;
+    this.shake = 0;
+    this.traffic = [];
+    this.nextTrafficIn = 1;
+
+    const c = config;
+    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5)); // 負荷を抑えてフレームレートを安定させる
+    this.renderer.setSize(c.viewW, c.viewH, false);
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x87b5d9);
+    this.scene.fog = new THREE.Fog(0x87b5d9, 60, 380);
+
+    this.camera = new THREE.PerspectiveCamera(68, c.viewW / c.viewH, 0.1, 1000);
+    this.camera.position.set(0, c.cameraHeight, c.cameraBack);
+
+    this.scene.add(new THREE.HemisphereLight(0xffffff, 0x446644, 0.9));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+    sun.position.set(30, 60, 20);
+    this.scene.add(sun);
+
+    // 地面（草地）
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(600, 600),
+      new THREE.MeshLambertMaterial({ color: 0x6f9e63 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(0, -0.05, -220);
+    this.scene.add(ground);
+
+    // 遠景の山
+    const mountainMat = new THREE.MeshLambertMaterial({ color: 0x5b7d99 });
+    for (const [mx, mz, ms] of [[-90, -320, 60], [70, -350, 80], [0, -380, 55], [-160, -300, 45], [150, -310, 50]]) {
+      const m = new THREE.Mesh(new THREE.ConeGeometry(ms, ms * 0.9, 5), mountainMat);
+      m.position.set(mx, ms * 0.4, mz);
+      this.scene.add(m);
+    }
+
+    this._buildRoad();
+    this._buildRoadside();
+    this.playerCar = this._buildCar(0xef476f, true);
+    this.scene.add(this.playerCar);
+    this._buildSign();
+  }
+
+  // カーブ: 進行距離に対する道路中心の横ずれ
+  curveOffsetAt(worldZ) {
+    const c = this.config;
+    return c.curveAmp * Math.sin(worldZ * c.curveFreq) + c.curveAmp * 0.4 * Math.sin(worldZ * c.curveFreq * 2.7 + 1.3);
+  }
+
+  _buildRoad() {
+    const c = this.config;
+    const roadW = c.laneWidth * 3;
+    const roadMat = new THREE.MeshLambertMaterial({ color: 0x4a5058, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+    const roadMatAlt = new THREE.MeshLambertMaterial({ color: 0x43484f, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+    const dashMat = new THREE.MeshBasicMaterial({ color: 0xf5d76e });
+    const edgeMat = new THREE.MeshBasicMaterial({ color: 0xe8e8e8 });
+    const segLenOverlap = c.segmentLength * 1.1; // 継ぎ目に隙間が出ないよう少し重ねる
+    this.roadSegments = [];
+    for (let i = 0; i < c.segmentCount; i++) {
+      const g = new THREE.Group();
+      const road = new THREE.Mesh(new THREE.PlaneGeometry(roadW, segLenOverlap), i % 2 ? roadMatAlt : roadMat);
+      road.rotation.x = -Math.PI / 2;
+      g.add(road);
+      for (const f of [-0.5, 0.5]) { // 車線ダッシュ（車線境界）
+        const dash = new THREE.Mesh(new THREE.PlaneGeometry(0.18, c.segmentLength * 0.45), dashMat);
+        dash.rotation.x = -Math.PI / 2;
+        dash.position.set(f * c.laneWidth, 0.05, 0);
+        g.add(dash);
+      }
+      for (const s of [-1, 1]) { // 両端の白線
+        const edge = new THREE.Mesh(new THREE.PlaneGeometry(0.22, segLenOverlap), edgeMat);
+        edge.rotation.x = -Math.PI / 2;
+        edge.position.set(s * (roadW / 2 - 0.25), 0.04, 0);
+        g.add(edge);
+      }
+      this.scene.add(g);
+      this.roadSegments.push(g);
+    }
+  }
+
+  _buildRoadside() {
+    const c = this.config;
+    this.roadside = [];
+    const trunkMat = new THREE.MeshLambertMaterial({ color: 0x7a5230 });
+    const leafMat = new THREE.MeshLambertMaterial({ color: 0x3e7d3a });
+    const poleMat = new THREE.MeshLambertMaterial({ color: 0xcccccc });
+    const spacing = 26, count = 18;
+    for (let i = 0; i < count; i++) {
+      const side = i % 2 === 0 ? -1 : 1;
+      let obj;
+      if (i % 3 === 2) { // 電柱
+        obj = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 6, 6), poleMat);
+        obj.position.y = 3;
+      } else { // 木
+        obj = new THREE.Group();
+        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 1.4, 6), trunkMat);
+        trunk.position.y = 0.7;
+        const leaf = new THREE.Mesh(new THREE.ConeGeometry(1.5, 3.6, 7), leafMat);
+        leaf.position.y = 3.1;
+        obj.add(trunk, leaf);
+      }
+      const wrap = new THREE.Group();
+      wrap.add(obj);
+      this.scene.add(wrap);
+      this.roadside.push({ group: wrap, side, worldZ: i * spacing, cycle: spacing * count });
+    }
+  }
+
+  // 箱組みの簡易カー（本体ではモデルに差し替え可能）
+  // ジオメトリとマテリアルは使い回す（出現のたびに生成するとGCでカクつくため）
+  _carAssets() {
+    if (this._assets) return this._assets;
+    const c = this.config;
+    this._assets = {
+      bodyGeo: new THREE.BoxGeometry(c.carWidth, 0.55, 3.6),
+      cabinGeo: new THREE.BoxGeometry(c.carWidth * 0.82, 0.5, 1.8),
+      cabinMat: new THREE.MeshLambertMaterial({ color: 0x1c2833 }),
+      wheelGeo: new THREE.CylinderGeometry(0.34, 0.34, 0.24, 10),
+      wheelMat: new THREE.MeshLambertMaterial({ color: 0x111111 }),
+      lampGeo: new THREE.BoxGeometry(0.34, 0.14, 0.06),
+      lampMat: new THREE.MeshBasicMaterial({ color: 0xfff2b0 }),
+      lampMatPlayer: new THREE.MeshBasicMaterial({ color: 0xffdf6b }),
+      bodyMats: new Map(),
+    };
+    return this._assets;
+  }
+  _buildCar(color, isPlayer) {
+    const c = this.config;
+    const a = this._carAssets();
+    if (!a.bodyMats.has(color)) a.bodyMats.set(color, new THREE.MeshLambertMaterial({ color }));
+    const car = new THREE.Group();
+    const body = new THREE.Mesh(a.bodyGeo, a.bodyMats.get(color));
+    body.position.y = 0.55;
+    car.add(body);
+    const cabin = new THREE.Mesh(a.cabinGeo, a.cabinMat);
+    cabin.position.set(0, 1.05, 0.25);
+    car.add(cabin);
+    for (const [wx, wz] of [[-0.85, 1.15], [0.85, 1.15], [-0.85, -1.15], [0.85, -1.15]]) {
+      const w = new THREE.Mesh(a.wheelGeo, a.wheelMat);
+      w.rotation.z = Math.PI / 2;
+      w.position.set(wx, 0.34, wz);
+      car.add(w);
+    }
+    const lightMat = isPlayer ? a.lampMatPlayer : a.lampMat;
+    for (const s of [-1, 1]) {
+      const lamp = new THREE.Mesh(a.lampGeo, lightMat);
+      lamp.position.set(s * c.carWidth * 0.32, 0.62, 1.82);
+      car.add(lamp);
+    }
+    if (isPlayer) { // 自車マーカー
+      const tri = new THREE.Mesh(
+        new THREE.ConeGeometry(0.32, 0.5, 3),
+        new THREE.MeshBasicMaterial({ color: 0xffd166 })
+      );
+      tri.rotation.x = Math.PI;
+      tri.position.set(0, 1.85, 0.25);
+      car.add(tri);
+    }
+    return car;
+  }
+
+  _buildSign() {
+    // 施設看板（文字はCanvasテクスチャで描く）
+    this.signCanvas = document.createElement('canvas');
+    this.signCanvas.width = 256; this.signCanvas.height = 160;
+    this.signTexture = new THREE.CanvasTexture(this.signCanvas);
+    const board = new THREE.Mesh(
+      new THREE.BoxGeometry(3.6, 2.2, 0.15),
+      new THREE.MeshLambertMaterial({ color: 0xffffff })
+    );
+    board.position.y = 3.1;
+    const face = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.4, 2.0),
+      new THREE.MeshBasicMaterial({ map: this.signTexture })
+    );
+    face.position.set(0, 3.1, 0.09);
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.09, 0.09, 2.2, 6),
+      new THREE.MeshLambertMaterial({ color: 0x5b4322 })
+    );
+    pole.position.y = 1.0;
+    this.sign = new THREE.Group();
+    this.sign.add(board, face, pole);
+    this.sign.visible = false;
+    this.scene.add(this.sign);
+    this._signFacilityType = null;
+  }
+
+  _drawSignText(facility) {
+    if (!facility || this._signFacilityType === facility.type) return;
+    this._signFacilityType = facility.type;
+    const g = this.signCanvas.getContext('2d');
+    g.fillStyle = '#2e7d4f'; g.fillRect(0, 0, 256, 160);
+    g.fillStyle = '#ffffff';
+    g.font = 'bold 64px system-ui, sans-serif';
+    g.textAlign = 'center';
+    g.fillText(facility.short, 128, 82);
+    g.font = 'bold 26px system-ui, sans-serif';
+    g.fillText(facility.name, 128, 128);
+    this.signTexture.needsUpdate = true;
+  }
+
+  steerBy(dir) {
+    const limit = 1;
+    this.playerLane = Math.max(-limit, Math.min(limit, this.playerLane + dir));
+  }
+
+  update(dt, driving, game) {
+    const c = this.config;
+    let collided = false;
+    // 速度
+    const targetSpeed = driving ? c.scrollSpeed : 0;
+    this.speed += Math.max(-90 * dt, Math.min(30 * dt, targetSpeed - this.speed));
+    if (this.speed > 0.1) this.distance += this.speed * dt;
+    const d = this.distance;
+
+    // 道路セグメント配置
+    const baseSeg = Math.floor(d / c.segmentLength);
+    for (let i = 0; i < c.segmentCount; i++) {
+      const worldZ = (baseSeg + i) * c.segmentLength;
+      const g = this.roadSegments[i];
+      const centerZ = worldZ + c.segmentLength / 2;
+      g.position.set(this.curveOffsetAt(centerZ), 0, -(centerZ - d));
+      const ahead = this.curveOffsetAt(centerZ + c.segmentLength / 2);
+      const behind = this.curveOffsetAt(centerZ - c.segmentLength / 2);
+      g.rotation.y = Math.atan2(ahead - behind, c.segmentLength);
+    }
+    // 路側物
+    const roadHalf = c.laneWidth * 1.5;
+    for (const item of this.roadside) {
+      let rel = (item.worldZ - d) % item.cycle;
+      if (rel < -20) rel += item.cycle;
+      item.group.position.set(this.curveOffsetAt(d + rel) + item.side * (roadHalf + 2.4), 0, -rel);
+      item.group.visible = rel > -10 && rel < 420;
+    }
+    // 他車の出現
+    if (driving && this.speed > 5) {
+      this.nextTrafficIn -= dt;
+      if (this.nextTrafficIn <= 0) {
+        const lane = [-1, 0, 1][Math.floor(Math.random() * 3)];
+        const color = c.trafficColors[Math.floor(Math.random() * c.trafficColors.length)];
+        const mesh = this._buildCar(color, false);
+        this.scene.add(mesh);
+        this.traffic.push({ mesh, lane, worldZ: d + 390, hit: false });
+        this.nextTrafficIn = c.trafficIntervalMin + Math.random() * (c.trafficIntervalMax - c.trafficIntervalMin);
+      }
+    }
+    // 他車の移動と衝突
+    for (const car of this.traffic) {
+      car.worldZ += c.trafficSpeed * dt * (this.speed / c.scrollSpeed);
+      const rel = car.worldZ - d;
+      car.mesh.position.set(this.curveOffsetAt(car.worldZ) + car.lane * c.laneWidth, 0, -rel);
+      car.mesh.visible = rel > -12 && rel < 420;
+      if (!car.hit && Math.abs(rel - 1) < 3.2 && Math.abs(car.lane - (this._playerX || 0)) < 0.6) {
+        car.hit = true; collided = true; this.shake = 0.3;
+      }
+    }
+    this.traffic = this.traffic.filter((car) => {
+      const rel = car.worldZ - d;
+      if (rel < -15) { this.scene.remove(car.mesh); return false; }
+      return true;
+    });
+
+    // 自車
+    const targetLaneX = game.state === 'stopped' ? 1.6 : this.playerLane;
+    this._playerX = this._playerX === undefined ? 0 : this._playerX;
+    if (this.steerDir !== 0 && game.state === 'driving') {
+      this.playerLane = Math.max(-1.15, Math.min(1.15, this.playerLane + this.steerDir * c.steerSpeed * dt));
+    }
+    this._playerX += (targetLaneX - this._playerX) * Math.min(1, dt * 6);
+    const playerWorldZ = d + 2;
+    const px = this.curveOffsetAt(playerWorldZ) + this._playerX * c.laneWidth;
+    const bounce = driving && this.speed > 1 ? Math.sin(performance.now() / 90) * 0.03 : 0;
+    this.playerCar.position.set(px, bounce, -2);
+    this.playerCar.rotation.y = Math.atan2(
+      this.curveOffsetAt(playerWorldZ + 5) - this.curveOffsetAt(playerWorldZ - 5), 10
+    );
+
+    // カメラ（カーブと自車にゆるく追従＋衝突シェイク）
+    let shakeX = 0, shakeY = 0;
+    if (this.shake > 0) {
+      this.shake -= dt;
+      shakeX = (Math.random() - 0.5) * 0.3;
+      shakeY = (Math.random() - 0.5) * 0.3;
+    }
+    this.camera.position.set(
+      this.curveOffsetAt(d) * 0.92 + this._playerX * c.laneWidth * 0.45 + shakeX,
+      c.cameraHeight + shakeY,
+      c.cameraBack
+    );
+    this.camera.lookAt(this.curveOffsetAt(d + 30) + this._playerX * c.laneWidth * 0.3, 1.0, -30);
+
+    // 施設看板
+    if (game.facility) {
+      this._drawSignText(game.facility);
+      const progress = 1 - game.facilityTimer / c.facilityWindowSec;
+      const rel = c.signDistanceFar * (1 - progress) + 8;
+      this.sign.position.set(this.curveOffsetAt(d + rel) + roadHalf + 2.2, 0, -rel);
+      this.sign.visible = true;
+    } else {
+      this.sign.visible = false;
+      this._signFacilityType = null;
+    }
+
+    this.renderer.render(this.scene, this.camera);
+    return collided;
+  }
+}
+
+/* ===== HUDとメインループ（プロトタイプ専用） ===== */
+const game = new DriveSurvivalGame(CONFIG);
+const scene = new ThreeDriveScene(document.getElementById('threeContainer'), CONFIG);
+window.__threeReady = true;
+
+const $ = (id) => document.getElementById(id);
+const gaugeEls = {};
+for (const key of Object.keys(CONFIG.gaugeLabels)) {
+  const wrap = document.createElement('div');
+  wrap.className = 'gauge';
+  wrap.innerHTML = `<div class="gauge-head"><span>${CONFIG.gaugeLabels[key]}</span><span class="val">0</span></div><div class="bar"><div></div></div>`;
+  $('gauges').appendChild(wrap);
+  gaugeEls[key] = { bar: wrap.querySelector('.bar > div'), val: wrap.querySelector('.val') };
+}
+function renderHUD() {
+  $('distance').textContent = game.distance.toFixed(1);
+  for (const key of Object.keys(gaugeEls)) {
+    const v = Math.floor(game.gauges[key]);
+    gaugeEls[key].bar.style.width = v + '%';
+    gaugeEls[key].val.textContent = v;
+    gaugeEls[key].bar.className = v >= CONFIG.warnThreshold ? 'danger' : (v >= CONFIG.warnThreshold * 0.6 ? 'warn' : '');
+  }
+  $('facilityLine').textContent = game.facility
+    ? `📍 ${game.facility.name} に接近中！ あと ${game.facilityTimer.toFixed(1)} 秒`
+    : '';
+  $('statusLine').textContent =
+    game.state === 'stopped' ? `休憩中… あと ${Math.max(0, game.stopTimer).toFixed(1)} 秒` :
+    game.state === 'gameover' ? 'ゲームオーバー' : '走行中…';
+  $('stopBtn').disabled = !(game.state === 'driving' && game.facility);
+  if (game.state === 'gameover') {
+    $('gameoverBox').classList.remove('hidden');
+    $('gameoverReason').textContent = CONFIG.gameOverReasons[game.gameOverKey];
+    $('gameoverScore').textContent = `記録: ${game.distance.toFixed(1)} km`;
+  } else {
+    $('gameoverBox').classList.add('hidden');
+  }
+}
+
+/* ===== 操作（プロトタイプ専用） ===== */
+function bindHold(el, onDown, onUp) {
+  el.addEventListener('pointerdown', (e) => { e.preventDefault(); onDown(); });
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) el.addEventListener(ev, onUp);
+}
+bindHold($('leftBtn'), () => { scene.steerBy(-1); scene.steerDir = -1; }, () => { scene.steerDir = 0; });
+bindHold($('rightBtn'), () => { scene.steerBy(1); scene.steerDir = 1; }, () => { scene.steerDir = 0; });
+$('stopBtn').addEventListener('click', () => game.tryStop());
+$('restartBtn').addEventListener('click', () => game.reset());
+$('threeContainer').addEventListener('pointerdown', (e) => {
+  const rect = e.currentTarget.getBoundingClientRect();
+  scene.steerBy(e.clientX - rect.left < rect.width / 2 ? -1 : 1);
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'ArrowLeft') scene.steerDir = -1;
+  if (e.key === 'ArrowRight') scene.steerDir = 1;
+  if (e.key === ' ') { e.preventDefault(); game.tryStop(); }
+});
+window.addEventListener('keyup', (e) => {
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') scene.steerDir = 0;
+});
+
+let lastTime = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+  game.update(dt);
+  const collided = scene.update(dt, game.state === 'driving', game);
+  if (collided) game.applyCollision();
+  renderHUD();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>

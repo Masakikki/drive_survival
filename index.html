@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>ドライブサバイバル | 3D Drive Survival</title>
+  <title>がまんドライブ</title>
   <link rel="stylesheet" href="./css/style.css" />
   <script type="importmap">
     {
@@ -17,7 +17,7 @@
   <div id="app">
     <header class="topbar">
       <div class="title-block">
-        <h1>ドライブサバイバル</h1>
+        <h1>がまんドライブ</h1>
         <span class="best-badge">BEST <strong id="bestDistance">0.0</strong> km</span>
       </div>
       <div class="score-block">
@@ -42,33 +42,55 @@
         <div class="facility-progress"><div id="facilityProgressBar"></div></div>
       </div>
 
-      <!-- 一瞬の衝突/回復フィードバック -->
+      <!-- 一瞬の衝突/回復フィードバック & ?perf=1 計測表示 -->
       <div class="flash-vignette" id="collisionFlash"></div>
       <div class="toast hidden" id="feedbackToast"></div>
+      <div class="perf-badge hidden" id="perfBadge"></div>
 
       <!-- 初期操作ヒント -->
       <div class="tap-hint" id="tapHint">画面左右タップ または ◀ ▶ で車線変更</div>
 
-      <!-- ゲームオーバーオーバーレイ -->
+      <!-- ゲームオーバー結果画面 -->
       <div class="gameover-overlay hidden" id="gameoverBox" role="dialog" aria-modal="true">
         <div class="gameover-card">
           <div class="gameover-kicker">GAME OVER</div>
           <div class="reason" id="gameoverReason"></div>
-          <div class="score-summary">
-            <div class="score-main"><span id="gameoverScore">0.0</span> <small>km</small></div>
-            <div class="score-meta" id="gameoverMeta"></div>
+
+          <div class="title-card">
+            <div class="title-card-label">獲得称号</div>
+            <div class="result-title" id="resultTitle">見習いドライバー</div>
+            <div class="result-message" id="resultMessage"></div>
+          </div>
+
+          <div class="result-scores">
+            <div class="score-cell">
+              <div class="score-label">走行距離</div>
+              <div class="score-main"><span id="gameoverScore">0.0</span> <small>km</small></div>
+            </div>
+            <div class="score-cell">
+              <div class="score-label">ベスト記録</div>
+              <div class="score-best"><span id="resultBest">0.0</span> <small>km</small></div>
+            </div>
           </div>
           <div class="new-record hidden" id="newRecordBadge">🏆 NEW RECORD!</div>
-          <button id="restartBtn" type="button">もう一度走る</button>
+
+          <div class="result-stats">
+            <div class="stat-pill">🅿 停車 <strong id="resultStops">0</strong>回</div>
+            <div class="stat-pill">💥 衝突 <strong id="resultCollisions">0</strong>回</div>
+          </div>
+
+          <div class="result-actions">
+            <a id="shareXBtn" class="share-btn" href="#" target="_blank" rel="noopener noreferrer">𝕏 でシェア</a>
+            <button id="restartBtn" type="button">もう一度走る</button>
+          </div>
         </div>
       </div>
 
-      <!-- Three.js 読み込み失敗時のフォールバック -->
+      <!-- Three.js 読み込み失敗時の表示 -->
       <div class="load-error hidden" id="loadError">
         <p>3Dエンジンの読み込みに失敗しました。通信状況を確認してください。</p>
         <div class="load-error-actions">
           <button type="button" onclick="location.reload()">再読み込み</button>
-          <a href="./sandbox/prototype-3d.html">軽量2D/疑似3D版を開く</a>
         </div>
       </div>
     </main>

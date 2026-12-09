@@ -34,7 +34,7 @@ function saveBest(km) {
 }
 
 let bestDistance = loadBest();
-let recordCheckedThisRun = false;
+let resultRenderedThisRun = false;
 let toastTimer = null;
 let flashTimer = null;
 
@@ -86,137 +86,265 @@ for (const key of Object.keys(CONFIG.gaugeLabels)) {
   gaugeEls[key] = {
     bar: wrap.querySelector('.bar > div'),
     val: wrap.querySelector('.val'),
+    lastVal: -1,
+    lastCls: '',
   };
 }
 
+// DOM差分キャッシュ（毎フレームの無駄な再レイアウトを防止）
+const domCache = {
+  distanceText: '',
+  bestText: '',
+  statusText: '',
+  statusClass: '',
+  bannerMode: '',
+  facilityTag: '',
+  facilityTitle: '',
+  facilityRecover: '',
+  facilityCountdown: '',
+  facilityPct: '',
+  stopDisabled: null,
+  stopReady: null,
+  stopText: '',
+  gameoverShown: false,
+};
+
+const elDistance = $('distance');
+const elBestDistance = $('bestDistance');
+const elStatus = $('statusLine');
+const elBanner = $('facilityBanner');
+const elFacilityTag = $('facilityTag');
+const elFacilityTitle = $('facilityTitle');
+const elFacilityRecover = $('facilityRecover');
+const elFacilityCountdown = $('facilityCountdown');
+const elFacilityBar = $('facilityProgressBar');
+const elStopBtn = $('stopBtn');
+const elGameoverBox = $('gameoverBox');
+
 function renderHUD() {
-  $('distance').textContent = game.distance.toFixed(1);
-  $('bestDistance').textContent = bestDistance.toFixed(1);
+  const distText = game.distance.toFixed(1);
+  if (domCache.distanceText !== distText) {
+    domCache.distanceText = distText;
+    elDistance.textContent = distText;
+  }
+
+  const bestText = bestDistance.toFixed(1);
+  if (domCache.bestText !== bestText) {
+    domCache.bestText = bestText;
+    elBestDistance.textContent = bestText;
+  }
 
   for (const key of Object.keys(gaugeEls)) {
+    const g = gaugeEls[key];
     const v = Math.min(100, Math.floor(game.gauges[key]));
-    const { bar, val } = gaugeEls[key];
-    bar.style.width = `${v}%`;
-    val.textContent = `${v}%`;
-    bar.className =
+    if (g.lastVal !== v) {
+      g.lastVal = v;
+      g.bar.style.width = `${v}%`;
+      g.val.textContent = `${v}%`;
+    }
+    const cls =
       v >= CONFIG.warnThreshold
         ? 'danger'
         : v >= CONFIG.cautionThreshold
           ? 'warn'
           : '';
+    if (g.lastCls !== cls) {
+      g.lastCls = cls;
+      g.bar.className = cls;
+    }
   }
 
-  const statusEl = $('statusLine');
+  let statusText = '走行中';
+  let statusClass = 'status-pill';
   if (game.state === 'stopped') {
-    if (game.stopPhase === 'entering') {
-      statusEl.textContent = '施設へ進入中';
-    } else if (game.stopPhase === 'exiting') {
-      statusEl.textContent = '本線へ合流中';
-    } else {
-      statusEl.textContent = `建物前で休憩中 ${Math.max(0, game.stopTimer).toFixed(1)}s`;
-    }
-    statusEl.className = 'status-pill stopped';
+    statusClass = 'status-pill stopped';
+    statusText =
+      game.stopPhase === 'entering'
+        ? '施設へ進入中'
+        : game.stopPhase === 'exiting'
+          ? '本線へ合流中'
+          : `建物前で休憩中 ${Math.max(0, game.stopTimer).toFixed(1)}s`;
   } else if (game.state === 'gameover') {
-    statusEl.textContent = 'GAME OVER';
-    statusEl.className = 'status-pill gameover';
+    statusClass = 'status-pill gameover';
+    statusText = 'GAME OVER';
   } else if (scene.blockedByTraffic) {
-    statusEl.textContent = '減速追従中';
-    statusEl.className = 'status-pill';
-  } else {
-    statusEl.textContent = '走行中';
-    statusEl.className = 'status-pill';
+    statusText = '減速追従中';
+  }
+  if (domCache.statusText !== statusText) {
+    domCache.statusText = statusText;
+    elStatus.textContent = statusText;
+  }
+  if (domCache.statusClass !== statusClass) {
+    domCache.statusClass = statusClass;
+    elStatus.className = statusClass;
   }
 
   const activeFac = game.facility;
   const approachingFac = game.approachingFacility;
-  const banner = $('facilityBanner');
-  const stopBtn = $('stopBtn');
 
   if (activeFac && game.canStop) {
-    banner.classList.remove('hidden', 'wrong-lane');
-    banner.classList.add('stoppable');
-    $('facilityTag').textContent = activeFac.short;
-    $('facilityTag').style.background = activeFac.color;
-    $('facilityTitle').textContent = `${activeFac.name} に停車できます！`;
-    $('facilityRecover').textContent = `回復: ${formatRecoverSummary(activeFac)}`;
-    $('facilityCountdown').textContent = `${game.facilityTimer.toFixed(1)}s`;
-    const pct = Math.max(
-      0,
-      Math.min(100, (game.facilityTimer / FACILITY_WINDOW_SEC) * 100)
-    );
-    $('facilityProgressBar').style.width = `${pct}%`;
+    if (domCache.bannerMode !== 'stoppable') {
+      domCache.bannerMode = 'stoppable';
+      elBanner.classList.remove('hidden', 'wrong-lane');
+      elBanner.classList.add('stoppable');
+    }
+    if (domCache.facilityTag !== activeFac.short) {
+      domCache.facilityTag = activeFac.short;
+      elFacilityTag.textContent = activeFac.short;
+      elFacilityTag.style.background = activeFac.color;
+    }
+    const title = `${activeFac.name} に停車できます！`;
+    if (domCache.facilityTitle !== title) {
+      domCache.facilityTitle = title;
+      elFacilityTitle.textContent = title;
+    }
+    const rec = `回復: ${formatRecoverSummary(activeFac)}`;
+    if (domCache.facilityRecover !== rec) {
+      domCache.facilityRecover = rec;
+      elFacilityRecover.textContent = rec;
+    }
+    const cd = `${game.facilityTimer.toFixed(1)}s`;
+    if (domCache.facilityCountdown !== cd) {
+      domCache.facilityCountdown = cd;
+      elFacilityCountdown.textContent = cd;
+    }
+    const pct = `${Math.max(0, Math.min(100, (game.facilityTimer / FACILITY_WINDOW_SEC) * 100)).toFixed(1)}%`;
+    if (domCache.facilityPct !== pct) {
+      domCache.facilityPct = pct;
+      elFacilityBar.style.width = pct;
+    }
 
-    stopBtn.disabled = false;
-    stopBtn.classList.add('ready');
-    stopBtn.textContent = `🛑 ${activeFac.short}に止まる`;
+    setStopButton(false, true, `🛑 ${activeFac.short}に止まる`);
   } else if (activeFac && !game.isInFacilityLane) {
-    banner.classList.remove('hidden', 'stoppable');
-    banner.classList.add('wrong-lane');
-    $('facilityTag').textContent = activeFac.short;
-    $('facilityTag').style.background = activeFac.color;
-    $('facilityTitle').textContent = `${activeFac.name} — 右車線から入れます`;
-    $('facilityRecover').textContent =
-      `▶ 右車線へ移動で停車OK（${formatRecoverSummary(activeFac)}）`;
-    $('facilityCountdown').textContent = `${game.facilityTimer.toFixed(1)}s`;
-    const pct = Math.max(
-      0,
-      Math.min(100, (game.facilityTimer / FACILITY_WINDOW_SEC) * 100)
-    );
-    $('facilityProgressBar').style.width = `${pct}%`;
+    if (domCache.bannerMode !== 'wrong-lane') {
+      domCache.bannerMode = 'wrong-lane';
+      elBanner.classList.remove('hidden', 'stoppable');
+      elBanner.classList.add('wrong-lane');
+    }
+    if (domCache.facilityTag !== activeFac.short) {
+      domCache.facilityTag = activeFac.short;
+      elFacilityTag.textContent = activeFac.short;
+      elFacilityTag.style.background = activeFac.color;
+    }
+    const title = `${activeFac.name} — 右車線から入れます`;
+    if (domCache.facilityTitle !== title) {
+      domCache.facilityTitle = title;
+      elFacilityTitle.textContent = title;
+    }
+    const rec = `▶ 右車線へ移動で停車OK（${formatRecoverSummary(activeFac)}）`;
+    if (domCache.facilityRecover !== rec) {
+      domCache.facilityRecover = rec;
+      elFacilityRecover.textContent = rec;
+    }
+    const cd = `${game.facilityTimer.toFixed(1)}s`;
+    if (domCache.facilityCountdown !== cd) {
+      domCache.facilityCountdown = cd;
+      elFacilityCountdown.textContent = cd;
+    }
+    const pct = `${Math.max(0, Math.min(100, (game.facilityTimer / FACILITY_WINDOW_SEC) * 100)).toFixed(1)}%`;
+    if (domCache.facilityPct !== pct) {
+      domCache.facilityPct = pct;
+      elFacilityBar.style.width = pct;
+    }
 
-    stopBtn.disabled = true;
-    stopBtn.classList.remove('ready');
-    stopBtn.textContent = '右車線から入れます';
+    setStopButton(true, false, '右車線から入れます');
   } else if (approachingFac) {
+    if (domCache.bannerMode !== 'approaching') {
+      domCache.bannerMode = 'approaching';
+      elBanner.classList.remove('hidden', 'stoppable', 'wrong-lane');
+    }
+    if (domCache.facilityTag !== approachingFac.short) {
+      domCache.facilityTag = approachingFac.short;
+      elFacilityTag.textContent = approachingFac.short;
+      elFacilityTag.style.background = approachingFac.color;
+    }
+    const title = `${approachingFac.name} が前方に出現`;
+    if (domCache.facilityTitle !== title) {
+      domCache.facilityTitle = title;
+      elFacilityTitle.textContent = title;
+    }
+    const rec = `右車線で入店可（${formatRecoverSummary(approachingFac)}）`;
+    if (domCache.facilityRecover !== rec) {
+      domCache.facilityRecover = rec;
+      elFacilityRecover.textContent = rec;
+    }
     const distToStop = Math.max(
       1,
       Math.round(game.facilityDistance - CONFIG.facilityStopStartDist)
     );
-    banner.classList.remove('hidden', 'stoppable', 'wrong-lane');
-    $('facilityTag').textContent = approachingFac.short;
-    $('facilityTag').style.background = approachingFac.color;
-    $('facilityTitle').textContent = `${approachingFac.name} が前方に出現`;
-    $('facilityRecover').textContent =
-      `右車線で入店可（${formatRecoverSummary(approachingFac)}）`;
-    $('facilityCountdown').textContent = `あと${distToStop}m`;
-    $('facilityProgressBar').style.width = '100%';
+    const cd = `あと${distToStop}m`;
+    if (domCache.facilityCountdown !== cd) {
+      domCache.facilityCountdown = cd;
+      elFacilityCountdown.textContent = cd;
+    }
+    if (domCache.facilityPct !== '100%') {
+      domCache.facilityPct = '100%';
+      elFacilityBar.style.width = '100%';
+    }
 
-    stopBtn.disabled = true;
-    stopBtn.classList.remove('ready');
-    stopBtn.textContent = '接近中…';
+    setStopButton(true, false, '接近中…');
   } else {
-    banner.classList.add('hidden');
-    banner.classList.remove('stoppable', 'wrong-lane');
-    stopBtn.disabled = true;
-    stopBtn.classList.remove('ready');
-    if (game.state === 'stopped') {
-      stopBtn.textContent =
-        game.stopPhase === 'entering'
+    if (domCache.bannerMode !== 'hidden') {
+      domCache.bannerMode = 'hidden';
+      elBanner.classList.add('hidden');
+      elBanner.classList.remove('stoppable', 'wrong-lane');
+    }
+    const txt =
+      game.state === 'stopped'
+        ? game.stopPhase === 'entering'
           ? '施設へ進入中…'
           : game.stopPhase === 'exiting'
             ? '本線へ合流中…'
-            : `休憩中 (${Math.max(0, game.stopTimer).toFixed(1)}s)`;
-    } else {
-      stopBtn.textContent = '止まる';
-    }
+            : `休憩中 (${Math.max(0, game.stopTimer).toFixed(1)}s)`
+        : '止まる';
+    setStopButton(true, false, txt);
   }
 
+  // ゲームオーバー結果画面（突入時に1回だけ描画）
   if (game.state === 'gameover') {
-    if (!recordCheckedThisRun) {
-      recordCheckedThisRun = true;
+    if (!resultRenderedThisRun) {
+      resultRenderedThisRun = true;
       const isNew = game.distance > bestDistance && game.distance > 0;
       if (isNew) {
         bestDistance = game.distance;
         saveBest(bestDistance);
+        elBestDistance.textContent = bestDistance.toFixed(1);
+        domCache.bestText = elBestDistance.textContent;
       }
+
+      const summary = game.getResultSummary();
+      $('gameoverReason').textContent = CONFIG.gameOverReasons[game.gameOverKey];
+      $('resultTitle').textContent = summary.title;
+      $('resultMessage').textContent = summary.message;
+      $('gameoverScore').textContent = summary.distance.toFixed(1);
+      $('resultBest').textContent = bestDistance.toFixed(1);
       $('newRecordBadge').classList.toggle('hidden', !isNew);
+      $('resultStops').textContent = String(summary.stopCount);
+      $('resultCollisions').textContent = String(summary.collisionCount);
+      $('shareXBtn').href = `https://twitter.com/intent/tweet?text=${encodeURIComponent(summary.shareText)}`;
     }
-    $('gameoverBox').classList.remove('hidden');
-    $('gameoverReason').textContent = CONFIG.gameOverReasons[game.gameOverKey];
-    $('gameoverScore').textContent = game.distance.toFixed(1);
-    $('gameoverMeta').textContent = `休憩 ${game.stopsCount}回 ／ 接触 ${game.collisionCount}回`;
-  } else {
-    $('gameoverBox').classList.add('hidden');
+    if (!domCache.gameoverShown) {
+      domCache.gameoverShown = true;
+      elGameoverBox.classList.remove('hidden');
+    }
+  } else if (domCache.gameoverShown) {
+    domCache.gameoverShown = false;
+    elGameoverBox.classList.add('hidden');
+  }
+}
+
+function setStopButton(disabled, ready, text) {
+  if (domCache.stopDisabled !== disabled) {
+    domCache.stopDisabled = disabled;
+    elStopBtn.disabled = disabled;
+  }
+  if (domCache.stopReady !== ready) {
+    domCache.stopReady = ready;
+    elStopBtn.classList.toggle('ready', ready);
+  }
+  if (domCache.stopText !== text) {
+    domCache.stopText = text;
+    elStopBtn.textContent = text;
   }
 }
 
@@ -229,13 +357,12 @@ function handleStop() {
 }
 
 function handleRestart() {
-  recordCheckedThisRun = false;
+  resultRenderedThisRun = false;
   game.reset();
   scene.reset();
   renderHUD();
 }
 
-// --- 操作系（スマホタップ / 長押し / キーボード） ---
 function hideHint() {
   $('tapHint')?.classList.add('fade');
 }
@@ -259,7 +386,7 @@ function bindHoldSteer(el, dir) {
 bindHoldSteer($('leftBtn'), -1);
 bindHoldSteer($('rightBtn'), 1);
 
-$('stopBtn').addEventListener('click', handleStop);
+elStopBtn.addEventListener('click', handleStop);
 $('restartBtn').addEventListener('click', handleRestart);
 
 container.addEventListener('pointerdown', (e) => {
@@ -318,9 +445,18 @@ ro.observe(container);
 
 setTimeout(hideHint, 4200);
 
+const showPerf = new URLSearchParams(location.search).get('perf') === '1';
+const perfBadge = $('perfBadge');
+if (showPerf && perfBadge) perfBadge.classList.remove('hidden');
+
+let perfFrames = 0;
+let perfAccumMs = 0;
+let perfLastUpdate = performance.now();
+
 let lastTime = performance.now();
 function loop(now) {
-  const dt = Math.min(0.05, Math.max(0, (now - lastTime) / 1000));
+  const rawMs = Math.max(0, now - lastTime);
+  const dt = Math.min(0.05, rawMs / 1000);
   lastTime = now;
 
   const motion = scene.stepMotion(dt, game);
@@ -332,8 +468,24 @@ function loop(now) {
     triggerCollisionFeedback(motion.impactKind);
   }
 
-  scene.renderFrame(dt, game);
+  scene.renderFrame(dt, game, rawMs);
   renderHUD();
+
+  if (showPerf && perfBadge) {
+    perfFrames += 1;
+    perfAccumMs += rawMs;
+    if (now - perfLastUpdate >= 250) {
+      const avgMs = perfAccumMs / Math.max(1, perfFrames);
+      const fps = 1000 / Math.max(0.001, avgMs);
+      const info = scene.renderer.info;
+      const dpr = scene.renderer.getPixelRatio();
+      perfBadge.textContent = `${fps.toFixed(0)}fps | ${avgMs.toFixed(1)}ms | calls:${info.render.calls} | tris:${info.render.triangles} | geos:${info.memory.geometries} | dpr:${dpr.toFixed(2)}`;
+      perfFrames = 0;
+      perfAccumMs = 0;
+      perfLastUpdate = now;
+    }
+  }
+
   requestAnimationFrame(loop);
 }
 

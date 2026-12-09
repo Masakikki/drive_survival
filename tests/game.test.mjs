@@ -1,5 +1,9 @@
 import { CONFIG, curveOffsetAt, curveHeadingAt } from '../js/config.js';
-import { DriveSurvivalGame } from '../js/game.js';
+import {
+  DriveSurvivalGame,
+  evaluateTitleAndMessage,
+  buildShareText,
+} from '../js/game.js';
 
 let passed = 0;
 
@@ -28,6 +32,7 @@ test('initial state, gauge progression, and speed-proportional distance', () => 
   assert(game.state === 'driving', 'starts in driving state');
   assert(game.playerLane === 0, 'starts in center lane');
   assert(game.distance === 0, 'starts at 0 distance');
+  assert(game.stopCount === 0, 'stopCount starts at 0');
   assert(game.facility === null, 'no stoppable facility at t=0');
   assert(game.approachingFacility !== null, 'first facility scheduled ahead');
 
@@ -36,7 +41,6 @@ test('initial state, gauge progression, and speed-proportional distance', () => 
   assert(game.gauges.toilet > 0, 'toilet gauge rises');
   assert(game.gauges.fuel > 0, 'fuel gauge rises');
 
-  // 追突などで他車速度 (trafficSpeed) に減速した場合、距離増加も比例して減る
   const prevDist = game.distance;
   game.update(1.0, CONFIG.trafficSpeed * 1.0);
   const expectedSlowGain =
@@ -82,23 +86,21 @@ test('right-lane-only facility entry rejects left/center lanes and allows right 
   game.update(0.1, first.worldZ - CONFIG.facilityStopStartDist + 10);
   assert(game.facility !== null, 'facility beside player');
 
-  // 左車線 (-1)
   game.setPlayerLane(-1);
   assert(game.isInFacilityLane === false, 'left lane is not facility lane');
   assert(game.canStop === false, 'cannot stop from left lane');
   assert(game.tryStop() === false, 'tryStop rejected in left lane');
 
-  // 中央車線 (0)
   game.setPlayerLane(0);
   assert(game.isInFacilityLane === false, 'center lane is not facility lane');
   assert(game.canStop === false, 'cannot stop from center lane');
   assert(game.tryStop() === false, 'tryStop rejected in center lane');
 
-  // 右車線 (+1)
   game.setPlayerLane(1);
   assert(game.isInFacilityLane === true, 'right lane is facility lane');
   assert(game.canStop === true, 'canStop enabled in right lane');
   assert(game.tryStop() === true, 'tryStop accepted in right lane');
+  assert(game.stopCount === 1, 'stopCount increments on tryStop');
 });
 
 test('3-phase facility stop: entering -> parked -> exiting -> driving and prevents double-stop', () => {
@@ -122,7 +124,6 @@ test('3-phase facility stop: entering -> parked -> exiting -> driving and preven
     assertClose(game.gauges[k], expected[k], 1e-6, `recovered ${k}`);
   }
 
-  // 進入完了
   game.completeFacilityEntry();
   assert(game.stopPhase === 'parked', 'transitions to parked phase');
 
@@ -131,12 +132,10 @@ test('3-phase facility stop: entering -> parked -> exiting -> driving and preven
   assert(game.stopPhase === 'parked', 'still parked at 1.5s');
   assertClose(game.distance, distAtPark, 1e-6, 'distance does not advance while parked');
 
-  // 休憩時間終了 -> exiting フェーズへ
   game.update(1.6, 0);
   assert(game.stopPhase === 'exiting', 'transitions to exiting phase');
   assert(game.state === 'stopped', 'still in stopped state during exit merge');
 
-  // 合流完了 -> driving へ復帰
   game.update(CONFIG.facilityExitSec + 0.1, 15);
   assert(game.state === 'driving', 'resumes driving after exit');
   assert(game.stopPhase === null, 'stopPhase cleared');
@@ -175,14 +174,16 @@ test('never schedules identical facility types consecutively and reset restores 
   game.gauges.toilet = 80;
   game.setPlayerLane(1);
   game.collisionCount = 3;
+  game.stopCount = 5;
   game.reset();
   assert(game.distance === 0 && game.worldZ === 0, 'distance & worldZ reset');
   assert(
     game.state === 'driving' &&
       game.stopPhase === null &&
       game.playerLane === 0 &&
-      game.collisionCount === 0,
-    'state, lane, and collisionCount reset'
+      game.collisionCount === 0 &&
+      game.stopCount === 0,
+    'state, lane, stopCount, and collisionCount reset'
   );
   assert(game.gauges.toilet === 0, 'gauges reset');
 });
@@ -198,6 +199,107 @@ test('curveOffsetAt and curveHeadingAt align Three.js -Z forward direction with 
       );
     }
   }
+});
+
+test('title system Priority 1 (playstyle) and rule precedence', () => {
+  const noDamage = evaluateTitleAndMessage({
+    distance: 100,
+    collisionCount: 0,
+    stopCount: 10,
+    gameOverKey: 'sleepy',
+  });
+  assert(noDamage.title === '無傷ドライバー', 'no-damage beats rest master');
+  assert(noDamage.message === '100.0km走破、傷ひとつなし！', 'no-damage message');
+
+  const restMaster = evaluateTitleAndMessage({
+    distance: 85.4,
+    collisionCount: 6,
+    stopCount: 8,
+    gameOverKey: 'fuel',
+  });
+  assert(restMaster.title === '休憩の達人', 'rest master beats bumper');
+  assert(
+    restMaster.message === '8回も休憩を挟んで85.4km走破。計画的な走りでした',
+    'rest master message'
+  );
+
+  const bumper = evaluateTitleAndMessage({
+    distance: 7.5,
+    collisionCount: 5,
+    stopCount: 0,
+    gameOverKey: 'toilet',
+  });
+  assert(bumper.title === 'ぶつかり屋', 'bumper beats early limit');
+  assert(
+    bumper.message === '5回ぶつかりながら7.5km走破。バンパーが泣いています',
+    'bumper message'
+  );
+});
+
+test('title system Priority 2 (early limit < 10km) and 10km boundary', () => {
+  const cases = [
+    ['toilet', 'あと少しだったのに', '5.2kmでトイレが限界に。あと少しだったのに…'],
+    ['fuel', '給油を忘れた男', '5.2km地点でガス欠。給油を忘れていました'],
+    ['hunger', '腹ペコドライバー', '5.2kmで空腹の限界。ごはんを食べ忘れていました'],
+    ['sleepy', '居眠りドライバー', '5.2kmで眠気に負けました'],
+  ];
+  for (const [key, title, message] of cases) {
+    const res = evaluateTitleAndMessage({
+      distance: 5.2,
+      collisionCount: 1,
+      stopCount: 0,
+      gameOverKey: key,
+    });
+    assert(res.title === title, `early title for ${key}`);
+    assert(res.message === message, `early message for ${key}`);
+  }
+
+  // ちょうど10.0kmでは序盤ゲージ別にならない
+  const atTen = evaluateTitleAndMessage({
+    distance: 10.0,
+    collisionCount: 1,
+    stopCount: 0,
+    gameOverKey: 'toilet',
+  });
+  assert(atTen.title === '見習いドライバー', '10km falls through to distance tier');
+});
+
+test('title system Priority 3 (distance tiers) and X share text', () => {
+  const tiers = [
+    [300, '伝説のロングドライバー', '300.0km制覇、伝説のロングドライバーとなりました！'],
+    [200, '鉄人ドライバー', '200.0km爆走。もはや鉄人です！'],
+    [120, '長距離ドライバー', '120.0km走破。長距離ドライバーの仲間入りです！'],
+    [80, '週末ドライバー', '80.0km走破しました！'],
+    [40, '街乗りドライバー', '40.0km走破しました！'],
+    [25, '見習いドライバー', '25.0km走行しました！'],
+  ];
+  for (const [dist, title, message] of tiers) {
+    const res = evaluateTitleAndMessage({
+      distance: dist,
+      collisionCount: 1,
+      stopCount: 2,
+      gameOverKey: 'fuel',
+    });
+    assert(res.title === title, `tier title at ${dist}km`);
+    assert(res.message === message, `tier message at ${dist}km`);
+  }
+
+  const game = new DriveSurvivalGame(CONFIG, () => 0.5);
+  game.distance = 82.34;
+  game.collisionCount = 1;
+  game.stopCount = 2;
+  game.gameOverKey = 'fuel';
+  const summary = game.getResultSummary();
+  assert(summary.title === '週末ドライバー', 'getResultSummary returns title');
+  assert(
+    summary.shareText === 'がまんドライブで『週末ドライバー』を獲得！走行82.3km #がまんドライブ',
+    'shareText exact format'
+  );
+  assert(
+    buildShareText('無傷ドライバー', 105.0) ===
+      'がまんドライブで『無傷ドライバー』を獲得！走行105.0km #がまんドライブ',
+    'buildShareText helper'
+  );
 });
 
 print(`All ${passed} tests passed!`);

@@ -4,19 +4,22 @@ import {
   createRoadTexture,
   createGrassTexture,
   createAssetCache,
-  createCarModel,
+  createPlayerCarModel,
+  createTrafficArchetypeGeometries,
   createFacilityComplex,
   createAdvanceSign,
-  createBackgroundBuilding,
-  createRoadsideProp,
+  createBgBuildingAssets,
+  createRoadsideGeometry,
+  createMountainsGeometry,
+  createCloudsGeometry,
 } from './models.js';
 
 /**
- * Three.js 3Dシーン（単一連続リボン道路 + 厳密車線中央追従 + 物理追突 + 建物前停車）
+ * Three.js 3Dシーン（軽量化版: InstancedMesh + ジオメトリ結合 + 連続リボン道路 + 動的DPR）
  *
- * 1. roadCenterAtRel(rel) で描画済みリボン頂点の実中心を線形補間し、自車・他車を車線中央へ厳密配置。
- * 2. 他車とは車体サイズ分の車間を保ち、追突時は他車速度まで減速して背後に追随（車線変更で追い抜き可）。
- * 3. 施設停車時は建物の前（右路肩駐車マス）まで進入→停車休憩→合流レーンから本線復帰する。
+ * - 他車・背景建物・路側物を InstancedMesh に統合し、ドローコール数を約1/8に削減。
+ * - 毎フレームの新規オブジェクト生成（Vector3 / Array / Matrix4 等）をゼロに抑え GC を回避。
+ * - フレーム時間が重い端末では自動的に pixelRatio を段階引き下げする。
  */
 export class ThreeDriveScene {
   constructor(container, config = CONFIG) {
@@ -26,54 +29,59 @@ export class ThreeDriveScene {
     const width = Math.max(320, container.clientWidth || 360);
     const height = Math.max(240, container.clientHeight || 420);
 
+    const isMobile =
+      window.matchMedia?.('(pointer: coarse)').matches ||
+      window.innerWidth <= 600;
+    const rawDpr = window.devicePixelRatio || 1;
+    const maxDpr = isMobile ? config.mobileMaxPixelRatio : config.maxPixelRatio;
+    this._currentDpr = Math.min(rawDpr, maxDpr);
+    this._avgFrameMs = 16.7;
+    this._dprCheckFrames = 0;
+
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !isMobile,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(
-      Math.min(window.devicePixelRatio || 1, config.maxPixelRatio)
-    );
+    this.renderer.setPixelRatio(this._currentDpr);
     this.renderer.setSize(width, height, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMapping = THREE.NoToneMapping;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x9ec8e8);
-    this.scene.fog = new THREE.Fog(0x9ec8e8, 85, 390);
+    this.scene.fog = new THREE.Fog(0x9ec8e8, config.fogNear, config.fogFar);
 
     this.camera = new THREE.PerspectiveCamera(
       config.cameraFov,
       width / height,
       0.2,
-      800
+      config.cameraFar
     );
     this.camera.position.set(0, config.cameraHeight, config.cameraBack);
 
-    const hemi = new THREE.HemisphereLight(0xf6fbff, 0x4c6b48, 1.05);
+    const hemi = new THREE.HemisphereLight(0xf6fbff, 0x4c6b48, 1.15);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xfff9ee, 1.75);
+    const sun = new THREE.DirectionalLight(0xfff9ee, 1.45);
     sun.position.set(40, 75, 30);
     this.scene.add(sun);
+
+    // 毎フレーム使い回すスクラッチオブジェクト（GCゼロ）
+    this._dummy = new THREE.Object3D();
+    this._hiddenMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+    this._tmpColor = new THREE.Color();
 
     this.assets = createAssetCache();
 
     this._buildEnvironment();
     this._buildRoadRibbon();
-    this._buildRoadsidePool();
-    this._buildBackgroundBuildings();
+    this._buildRoadsideInstanced();
+    this._buildBgBuildingsInstanced();
     this._buildFacilities();
-    this._buildTrafficPool();
+    this._buildTrafficInstanced();
 
-    this.playerCar = createCarModel(
-      'player',
-      0xef476f,
-      true,
-      this.assets,
-      config.carWidth
-    );
+    this.playerCar = createPlayerCarModel(this.assets, config.carWidth);
     this.scene.add(this.playerCar);
 
     this.reset();
@@ -82,7 +90,7 @@ export class ThreeDriveScene {
   reset() {
     this.distance = 0;
     this.speed = this.config.scrollSpeed * 0.4;
-    this.playerLane = 0; // -1 | 0 | 1 の離散車線
+    this.playerLane = 0;
     this._playerX = 0;
     this._prevPlayerX = 0;
     this.steerDir = 0;
@@ -97,12 +105,10 @@ export class ThreeDriveScene {
     for (const slot of this.trafficPool) {
       slot.active = false;
       slot.hit = false;
-      slot.mesh.visible = false;
     }
 
-    // 初期配置（他車が左右レーンに1台ずつ遠方から現れる）
-    this._spawnTrafficAt(155, -1);
-    this._spawnTrafficAt(265, 1);
+    this._spawnTrafficAt(140, -1);
+    this._spawnTrafficAt(225, 1);
   }
 
   resize(width, height) {
@@ -112,9 +118,6 @@ export class ThreeDriveScene {
     this.renderer.setSize(Math.floor(width), Math.floor(height), false);
   }
 
-  /**
-   * 離散3車線 (-1, 0, +1) への車線変更。横にいる他車とは重ならず弾かれる。
-   */
   steerBy(dir, gameState = 'driving') {
     if (!dir || gameState !== 'driving') return false;
     const nextLane = Math.max(-1, Math.min(1, this.playerLane + Math.sign(dir)));
@@ -123,10 +126,8 @@ export class ThreeDriveScene {
     const c = this.config;
     const playerWorldZ = this.distance + c.playerCarZ;
 
-    // 隣接車線の真横に他車がいる場合は横接触として車線変更をブロックする
     for (const car of this.trafficPool) {
-      if (!car.active) continue;
-      if (car.lane !== nextLane) continue;
+      if (!car.active || car.lane !== nextLane) continue;
       const dz = car.worldZ - playerWorldZ;
       if (dz > -c.sideCollisionBackRange && dz < c.minCarGap - 0.15) {
         this._impactRoll = Math.sign(dir) * 0.13;
@@ -160,46 +161,28 @@ export class ThreeDriveScene {
     this.grassTexture = createGrassTexture(maxAniso);
 
     const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(900, 900),
+      new THREE.PlaneGeometry(420, 340),
       new THREE.MeshLambertMaterial({ map: this.grassTexture })
     );
     ground.rotation.x = -Math.PI / 2;
-    ground.position.set(0, -0.06, -240);
+    ground.position.set(0, -0.06, -145);
     this.scene.add(ground);
 
-    const mountainMat = new THREE.MeshLambertMaterial({ color: 0x678aa6 });
-    const peaks = [
-      [-140, -350, 75],
-      [-55, -370, 58],
-      [45, -365, 82],
-      [145, -340, 64],
-      [-220, -310, 55],
-      [230, -320, 60],
-    ];
-    for (const [mx, mz, ms] of peaks) {
-      const m = new THREE.Mesh(
-        new THREE.ConeGeometry(ms, ms * 0.85, 6),
-        mountainMat
-      );
-      m.position.set(mx, ms * 0.36, mz);
-      this.scene.add(m);
-    }
+    const mountains = new THREE.Mesh(
+      createMountainsGeometry(),
+      new THREE.MeshLambertMaterial({ color: 0x678aa6 })
+    );
+    this.scene.add(mountains);
 
-    const cloudMat = new THREE.MeshBasicMaterial({
-      color: 0xf7fbff,
-      transparent: true,
-      opacity: 0.82,
-    });
-    for (const [cx, cy, cz, sx] of [
-      [-85, 58, -280, 26],
-      [30, 68, -320, 34],
-      [115, 52, -260, 22],
-      [-15, 62, -240, 18],
-    ]) {
-      const cloud = new THREE.Mesh(new THREE.BoxGeometry(sx, 6, 12), cloudMat);
-      cloud.position.set(cx, cy, cz);
-      this.scene.add(cloud);
-    }
+    const clouds = new THREE.Mesh(
+      createCloudsGeometry(),
+      new THREE.MeshBasicMaterial({
+        color: 0xf7fbff,
+        transparent: true,
+        opacity: 0.82,
+      })
+    );
+    this.scene.add(clouds);
   }
 
   _buildRoadRibbon() {
@@ -219,7 +202,7 @@ export class ThreeDriveScene {
 
     for (let i = 0; i <= slices; i++) {
       const t = i / slices;
-      const rel = c.roadNearZ + span * Math.pow(t, 1.35);
+      const rel = c.roadNearZ + span * Math.pow(t, 1.4);
       this._ribbonRelZ[i] = rel;
 
       const v = rel / c.roadTileLength;
@@ -257,16 +240,14 @@ export class ThreeDriveScene {
     const maxAniso = this.renderer.capabilities.getMaxAnisotropy();
     this.roadTexture = createRoadTexture(c, maxAniso);
 
-    const mat = new THREE.MeshLambertMaterial({ map: this.roadTexture });
-    this.roadMesh = new THREE.Mesh(geo, mat);
+    this.roadMesh = new THREE.Mesh(
+      geo,
+      new THREE.MeshLambertMaterial({ map: this.roadTexture })
+    );
     this.roadMesh.frustumCulled = false;
     this.scene.add(this.roadMesh);
   }
 
-  /**
-   * 描画済み道路リボンの頂点列から、前方距離 rel における道路中心 X を線形補間で求める。
-   * 道路メッシュと自車・他車の車線位置をサブミリ単位で一致させる。
-   */
   roadCenterAtRel(rel) {
     const rels = this._ribbonRelZ;
     const centers = this._ribbonCenterX;
@@ -287,53 +268,112 @@ export class ThreeDriveScene {
     return centers[lo] + (centers[hi] - centers[lo]) * t;
   }
 
-  _buildRoadsidePool() {
+  _createDynamicInstancedMesh(geo, mat, maxCount) {
+    const im = new THREE.InstancedMesh(geo, mat, maxCount);
+    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    im.frustumCulled = false;
+    for (let i = 0; i < maxCount; i++) {
+      im.setMatrixAt(i, this._hiddenMatrix);
+    }
+    im.instanceMatrix.needsUpdate = true;
+    this.scene.add(im);
+    return im;
+  }
+
+  _buildRoadsideInstanced() {
     const c = this.config;
     this.roadside = [];
+    this.roadsideInstanced = {
+      pine: { items: [], mesh: null },
+      broad: { items: [], mesh: null },
+      pole: { items: [], mesh: null },
+    };
+
     for (let i = 0; i < c.roadsideCount; i++) {
       const side = i % 2 === 0 ? -1 : 1;
       const kind = i % 4 === 2 ? 'pole' : i % 2 === 0 ? 'pine' : 'broad';
-      const mesh = createRoadsideProp(kind, this.assets);
-      if (side === -1 && kind === 'pole') {
-        mesh.rotation.y = Math.PI;
-      }
-      this.scene.add(mesh);
-      this.roadside.push({
-        mesh,
+      const item = {
+        kind,
         side,
         worldZ: i * c.roadsideSpacing,
         cycle: c.roadsideCount * c.roadsideSpacing,
-      });
+      };
+      this.roadside.push(item);
+      this.roadsideInstanced[kind].items.push(item);
+    }
+
+    for (const kind of Object.keys(this.roadsideInstanced)) {
+      const group = this.roadsideInstanced[kind];
+      group.mesh = this._createDynamicInstancedMesh(
+        createRoadsideGeometry(kind),
+        this.assets.vertexLambertMat,
+        group.items.length
+      );
     }
   }
 
-  _buildBackgroundBuildings() {
+  _buildBgBuildingsInstanced() {
     const c = this.config;
-    this.bgBuildings = [];
+    const bgAssets = createBgBuildingAssets();
+    const aptColors = [0x6e7b88, 0x827b72, 0x6f7c73];
+
+    this.bgGroups = {
+      apt: { items: [], mesh: null },
+      house: { items: [], mesh: null },
+      hall: { items: [], mesh: null },
+    };
+
     for (let i = 0; i < c.bgBuildingCount; i++) {
       const side = i % 2 === 0 ? -1 : 1;
-      const variant = (i * 3 + (side > 0 ? 1 : 0)) % 5;
-      const mesh = createBackgroundBuilding(variant, this.assets);
-      const depthOffset = 11.5 + ((i * 7) % 10);
-      this.scene.add(mesh);
-      this.bgBuildings.push({
-        mesh,
+      const kindIdx = (i * 3 + (side > 0 ? 1 : 0)) % 4;
+      const kind = kindIdx <= 1 ? 'apt' : kindIdx === 2 ? 'house' : 'hall';
+      const item = {
+        kind,
         side,
-        depthOffset,
+        depthOffset: 11.5 + ((i * 7) % 10),
         worldZ: i * c.bgBuildingSpacing + 14,
         cycle: c.bgBuildingCount * c.bgBuildingSpacing,
-      });
+        sx: kind === 'apt' ? 6.8 + (i % 2) * 1.1 : kind === 'hall' ? 7.2 + (i % 3) * 1.0 : 1,
+        sy: kind === 'apt' ? 10.5 + (i % 3) * 2.2 : kind === 'hall' ? 5.2 + (i % 2) * 1.4 : 1,
+        sz: kind === 'apt' ? 7.6 + (i % 2) * 1.1 : kind === 'hall' ? 8.2 + (i % 3) * 1.8 : 1,
+        colorHex: aptColors[i % aptColors.length],
+      };
+      this.bgGroups[kind].items.push(item);
     }
+
+    this.bgGroups.apt.mesh = this._createDynamicInstancedMesh(
+      bgAssets.aptGeo,
+      bgAssets.aptMat,
+      this.bgGroups.apt.items.length
+    );
+    this.bgGroups.apt.items.forEach((it, idx) => {
+      this._tmpColor.setHex(it.colorHex);
+      this.bgGroups.apt.mesh.setColorAt(idx, this._tmpColor);
+    });
+    if (this.bgGroups.apt.mesh.instanceColor) {
+      this.bgGroups.apt.mesh.instanceColor.needsUpdate = true;
+    }
+
+    this.bgGroups.house.mesh = this._createDynamicInstancedMesh(
+      bgAssets.houseGeo,
+      this.assets.vertexLambertMat,
+      this.bgGroups.house.items.length
+    );
+    this.bgGroups.hall.mesh = this._createDynamicInstancedMesh(
+      bgAssets.hallGeo,
+      this.assets.vertexLambertMat,
+      this.bgGroups.hall.items.length
+    );
   }
 
   _buildFacilities() {
     this.facilityNodes = new Map();
     for (const fac of this.config.facilities) {
-      const complex = createFacilityComplex(fac);
+      const complex = createFacilityComplex(fac, this.assets);
       complex.visible = false;
       this.scene.add(complex);
 
-      const advanceSign = createAdvanceSign(fac);
+      const advanceSign = createAdvanceSign(fac, this.assets);
       advanceSign.visible = false;
       this.scene.add(advanceSign);
 
@@ -341,41 +381,82 @@ export class ThreeDriveScene {
     }
   }
 
-  _buildTrafficPool() {
+  _buildTrafficInstanced() {
     const kinds = ['sedan', 'suv', 'van'];
     const colors = this.config.trafficColors;
+    const perKind = 5; // 計15台枠（3ドローコール×2 + 影1 = 計7ドローコール）
+
     this.trafficPool = [];
-    for (let i = 0; i < 14; i++) {
-      const kind = kinds[i % kinds.length];
-      const color = colors[i % colors.length];
-      const mesh = createCarModel(
+    this.trafficGroups = {};
+
+    for (const kind of kinds) {
+      const { bodyGeo, trimGeo } = createTrafficArchetypeGeometries(
         kind,
-        color,
-        false,
-        this.assets,
         this.config.carWidth
       );
-      mesh.visible = false;
-      this.scene.add(mesh);
-      this.trafficPool.push({
-        mesh,
-        active: false,
-        lane: 0,
-        worldZ: 0,
-        hit: false,
-      });
+      const bodyMesh = this._createDynamicInstancedMesh(
+        bodyGeo,
+        this.assets.instanceBodyMat,
+        perKind
+      );
+      const trimMesh = this._createDynamicInstancedMesh(
+        trimGeo,
+        this.assets.vertexLambertMat,
+        perKind
+      );
+      this.trafficGroups[kind] = { bodyMesh, trimMesh, slots: [] };
+    }
+
+    this.trafficShadowMesh = this._createDynamicInstancedMesh(
+      this.assets.shadowGeo,
+      this.assets.shadowMat,
+      kinds.length * perKind
+    );
+
+    let globalIdx = 0;
+    for (let k = 0; k < kinds.length; k++) {
+      const kind = kinds[k];
+      const grp = this.trafficGroups[kind];
+      for (let i = 0; i < perKind; i++) {
+        const colorHex = colors[globalIdx % colors.length];
+        this._tmpColor.setHex(colorHex);
+        grp.bodyMesh.setColorAt(i, this._tmpColor);
+        const slot = {
+          kind,
+          localIdx: i,
+          shadowIdx: globalIdx,
+          active: false,
+          lane: 0,
+          worldZ: 0,
+          hit: false,
+        };
+        grp.slots.push(slot);
+        this.trafficPool.push(slot);
+        globalIdx += 1;
+      }
+      if (grp.bodyMesh.instanceColor) {
+        grp.bodyMesh.instanceColor.needsUpdate = true;
+      }
     }
   }
 
   _spawnTrafficAt(worldZ, forcedLane = null) {
-    const slot = this.trafficPool.find((s) => !s.active);
+    let slot = null;
+    for (let i = 0; i < this.trafficPool.length; i++) {
+      if (!this.trafficPool[i].active) {
+        slot = this.trafficPool[i];
+        break;
+      }
+    }
     if (!slot) return;
+
     const lane =
       forcedLane !== null
         ? forcedLane
-        : [-1, 0, 1][Math.floor(Math.random() * 3)];
+        : Math.floor(Math.random() * 3) - 1;
 
-    for (const other of this.trafficPool) {
+    for (let i = 0; i < this.trafficPool.length; i++) {
+      const other = this.trafficPool[i];
       if (!other.active) continue;
       if (Math.abs(other.worldZ - worldZ) < 18 && other.lane === lane) {
         return;
@@ -386,7 +467,6 @@ export class ThreeDriveScene {
     slot.lane = lane;
     slot.worldZ = worldZ;
     slot.hit = false;
-    slot.mesh.visible = true;
   }
 
   _facilityParkLaneX(facility) {
@@ -396,16 +476,12 @@ export class ThreeDriveScene {
     return (roadHalf + parkOffset) / c.laneWidth;
   }
 
-  /**
-   * 物理・移動・衝突を1ステップ進める。Gameロジックの worldZ と同期させるため deltaWorldZ を返す。
-   */
   stepMotion(dt, game) {
     const c = this.config;
     const driving = game.state === 'driving';
     let impactKind = this._pendingCollision;
     this._pendingCollision = null;
 
-    // 1. 長押し時の離散車線変更リピート
     if (driving && this.steerDir !== 0) {
       this._steerHoldTimer -= dt;
       if (this._steerHoldTimer <= 0) {
@@ -414,7 +490,6 @@ export class ThreeDriveScene {
       }
     }
 
-    // 2. 他車の出現・前進（停車中も通常走行）
     if (driving && this.speed > 8) {
       this.nextTrafficIn -= dt;
       if (this.nextTrafficIn <= 0) {
@@ -425,30 +500,27 @@ export class ThreeDriveScene {
       }
     }
 
-    for (const car of this.trafficPool) {
+    for (let i = 0; i < this.trafficPool.length; i++) {
+      const car = this.trafficPool[i];
       if (!car.active) continue;
       car.worldZ += c.trafficSpeed * dt;
-      const rel = car.worldZ - this.distance;
-      if (rel < -22) {
+      if (car.worldZ - this.distance < -20) {
         car.active = false;
-        car.mesh.visible = false;
       }
     }
 
-    // 3. 自車の前進と物理追突／3フェーズ施設停車
     let dz = 0;
     this.blockedByTraffic = false;
 
     if (driving) {
-      const accelRate = 34;
-      this.speed = Math.min(c.scrollSpeed, this.speed + accelRate * dt);
+      this.speed = Math.min(c.scrollSpeed, this.speed + 34 * dt);
       let proposedDz = Math.max(0, this.speed * dt);
       const currentPlayerZ = this.distance + c.playerCarZ;
 
-      // 同じ車線の前方にいる一番近い他車を探す（すり抜け防止）
       let nearestAhead = null;
       let nearestGap = Infinity;
-      for (const car of this.trafficPool) {
+      for (let i = 0; i < this.trafficPool.length; i++) {
+        const car = this.trafficPool[i];
         if (!car.active) continue;
         if (Math.abs(car.lane - this._playerX) >= c.collisionLaneRange) continue;
         const gap = car.worldZ - currentPlayerZ;
@@ -458,21 +530,17 @@ export class ThreeDriveScene {
         }
       }
 
-      if (nearestAhead) {
-        const nextGap = nearestGap - proposedDz;
-        if (nextGap <= c.minCarGap) {
-          // 車体を重ねず最小車間距離で止める
-          proposedDz = Math.max(0, nearestGap - c.minCarGap);
-          this.blockedByTraffic = true;
-          if (!nearestAhead.hit) {
-            nearestAhead.hit = true;
-            this.speed = c.trafficSpeed * 0.82;
-            this.shake = c.impactShakeDuration;
-            this._impactPitch = 0.085;
-            impactKind = 'rear';
-          } else {
-            this.speed = Math.min(this.speed, c.trafficSpeed);
-          }
+      if (nearestAhead && nearestGap - proposedDz <= c.minCarGap) {
+        proposedDz = Math.max(0, nearestGap - c.minCarGap);
+        this.blockedByTraffic = true;
+        if (!nearestAhead.hit) {
+          nearestAhead.hit = true;
+          this.speed = c.trafficSpeed * 0.82;
+          this.shake = c.impactShakeDuration;
+          this._impactPitch = 0.085;
+          impactKind = 'rear';
+        } else {
+          this.speed = Math.min(this.speed, c.trafficSpeed);
         }
       }
 
@@ -480,15 +548,15 @@ export class ThreeDriveScene {
       this.distance += dz;
     } else if (game.state === 'stopped') {
       const parkLaneX = this._facilityParkLaneX(game.stoppedFacility);
-
       if (game.stopPhase === 'entering') {
         const targetWorldZ =
           game.stopTargetWorldZ ?? this.distance + c.playerCarZ;
         const currentPlayerZ = this.distance + c.playerCarZ;
         const remZ = Math.max(0, targetWorldZ - currentPlayerZ);
-        // 建物前までの残距離に合わせて滑らかに減速しつつ前進
         const desiredSpeed = Math.min(c.scrollSpeed, Math.max(7.5, remZ * 1.45));
-        this.speed += Math.sign(desiredSpeed - this.speed) * Math.min(Math.abs(desiredSpeed - this.speed), 55 * dt);
+        this.speed +=
+          Math.sign(desiredSpeed - this.speed) *
+          Math.min(Math.abs(desiredSpeed - this.speed), 55 * dt);
         dz = Math.min(remZ, Math.max(0, this.speed * dt));
         this.distance += dz;
 
@@ -506,13 +574,11 @@ export class ThreeDriveScene {
         this.distance += dz;
       }
     } else {
-      // gameover: 急減速して停止
       this.speed = Math.max(0, this.speed - 75 * dt);
       dz = this.speed * dt;
       this.distance += dz;
     }
 
-    // 4. 自車の横移動補間（車線中央 or 施設建物前）
     let targetLaneX = this.playerLane;
     let latRate = 10.5;
     if (game.state === 'stopped') {
@@ -540,16 +606,32 @@ export class ThreeDriveScene {
     };
   }
 
-  /**
-   * 3Dシーンを更新して描画する。
-   */
-  renderFrame(dt, game) {
+  _updateDynamicPixelRatio(rawFrameMs) {
+    if (rawFrameMs <= 0 || rawFrameMs > 250) return;
+    this._avgFrameMs = this._avgFrameMs * 0.92 + rawFrameMs * 0.08;
+    this._dprCheckFrames += 1;
+    if (this._dprCheckFrames < 60) return;
+    this._dprCheckFrames = 0;
+
+    if (this._avgFrameMs > 28 && this._currentDpr > this.config.minPixelRatio) {
+      this._currentDpr = Math.max(
+        this.config.minPixelRatio,
+        Number((this._currentDpr - 0.15).toFixed(2))
+      );
+      this.renderer.setPixelRatio(this._currentDpr);
+    }
+  }
+
+  renderFrame(dt, game, rawFrameMs = 16.7) {
+    this._updateDynamicPixelRatio(rawFrameMs);
+
     const c = this.config;
     const d = this.distance;
     const driving = game.state === 'driving';
     const roadHalf = (c.laneWidth * 3) / 2 + c.roadShoulderWidth;
+    const dummy = this._dummy;
 
-    // 1. 連続リボン道路の頂点 X を先に更新（他要素はすべてこの実頂点中心を基準にする）
+    // 1. 連続リボン道路更新
     const posAttr = this.roadMesh.geometry.attributes.position;
     const arr = posAttr.array;
     const rels = this._ribbonRelZ;
@@ -564,7 +646,7 @@ export class ThreeDriveScene {
     posAttr.needsUpdate = true;
 
     this.roadTexture.offset.y = (d / c.roadTileLength) % 1;
-    this.grassTexture.offset.y = (d / 56.25) % 1;
+    this.grassTexture.offset.y = (d / 48.5714) % 1;
 
     // 2. 施設建物・予告看板配置
     const visibleFacs = game.visibleFacilities;
@@ -572,12 +654,13 @@ export class ThreeDriveScene {
       node.complex.visible = false;
       node.advanceSign.visible = false;
     }
-    for (const fac of visibleFacs) {
+    for (let i = 0; i < visibleFacs.length; i++) {
+      const fac = visibleFacs[i];
       const node = this.facilityNodes.get(fac.type);
       if (!node) continue;
 
       const rel = fac.worldZ - d;
-      if (rel > c.facilityCullDist && rel < 420) {
+      if (rel > c.facilityCullDist && rel < c.roadFarZ + 20) {
         node.complex.position.set(this.roadCenterAtRel(rel) + roadHalf, 0, -rel);
         node.complex.rotation.y = curveHeadingAt(fac.worldZ, c);
         node.complex.visible = true;
@@ -585,7 +668,7 @@ export class ThreeDriveScene {
 
       const signWorldZ = fac.worldZ - c.facilityAdvanceSignOffset;
       const signRel = signWorldZ - d;
-      if (signRel > -12 && signRel < 400) {
+      if (signRel > -12 && signRel < c.roadFarZ) {
         node.advanceSign.position.set(
           this.roadCenterAtRel(signRel) + roadHalf,
           0,
@@ -596,74 +679,121 @@ export class ThreeDriveScene {
       }
     }
 
-    // 3. 路側物（木・街灯）
-    for (const item of this.roadside) {
-      let rel = (item.worldZ - d) % item.cycle;
-      if (rel < -24) rel += item.cycle;
-      const wz = d + rel;
-      let clear = rel > -12 && rel < 400;
-      if (clear && item.side === 1) {
-        for (const fac of visibleFacs) {
-          if (Math.abs(wz - fac.worldZ) < c.roadsideFacilityClearance) {
-            clear = false;
-            break;
+    // 3. 路側物 InstancedMesh 更新
+    for (const kind of Object.keys(this.roadsideInstanced)) {
+      const grp = this.roadsideInstanced[kind];
+      const items = grp.items;
+      const im = grp.mesh;
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        let rel = (item.worldZ - d) % item.cycle;
+        if (rel < -24) rel += item.cycle;
+        const wz = d + rel;
+        let clear = rel > -12 && rel < c.roadFarZ;
+        if (clear && item.side === 1) {
+          for (let f = 0; f < visibleFacs.length; f++) {
+            if (Math.abs(wz - visibleFacs[f].worldZ) < c.roadsideFacilityClearance) {
+              clear = false;
+              break;
+            }
           }
         }
-      }
-      item.mesh.visible = clear;
-      if (clear) {
-        item.mesh.position.set(
-          this.roadCenterAtRel(rel) + item.side * (roadHalf + 2.2),
-          0,
-          -rel
-        );
-        item.mesh.rotation.y =
-          curveHeadingAt(wz, c) + (item.side === -1 ? Math.PI : 0);
-      }
-    }
-
-    // 4. 背景建物
-    for (const b of this.bgBuildings) {
-      let rel = (b.worldZ - d) % b.cycle;
-      if (rel < -30) rel += b.cycle;
-      const wz = d + rel;
-      let clear = rel > -22 && rel < 410;
-      if (clear && b.side === 1) {
-        for (const fac of visibleFacs) {
-          if (Math.abs(wz - fac.worldZ) < c.bgFacilityClearance) {
-            clear = false;
-            break;
-          }
+        if (clear) {
+          dummy.position.set(
+            this.roadCenterAtRel(rel) + item.side * (roadHalf + 2.2),
+            0,
+            -rel
+          );
+          dummy.rotation.set(
+            0,
+            curveHeadingAt(wz, c) + (item.side === -1 ? Math.PI : 0),
+            0
+          );
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          im.setMatrixAt(i, dummy.matrix);
+        } else {
+          im.setMatrixAt(i, this._hiddenMatrix);
         }
       }
-      b.mesh.visible = clear;
-      if (clear) {
-        b.mesh.position.set(
-          this.roadCenterAtRel(rel) + b.side * (roadHalf + b.depthOffset),
-          0,
-          -rel
-        );
-        b.mesh.rotation.y =
-          curveHeadingAt(wz, c) + (b.side === -1 ? Math.PI : 0);
-      }
+      im.instanceMatrix.needsUpdate = true;
     }
 
-    // 5. 他車配置（道路リボンの実中心 + lane * laneWidth）
-    for (const car of this.trafficPool) {
-      if (!car.active) continue;
-      const rel = car.worldZ - d;
-      car.mesh.visible = rel > -14 && rel < 405;
-      if (car.mesh.visible) {
-        car.mesh.position.set(
-          this.roadCenterAtRel(rel) + car.lane * c.laneWidth,
-          0,
-          -rel
-        );
-        car.mesh.rotation.y = curveHeadingAt(car.worldZ, c);
+    // 4. 背景建物 InstancedMesh 更新
+    for (const kind of Object.keys(this.bgGroups)) {
+      const grp = this.bgGroups[kind];
+      const items = grp.items;
+      const im = grp.mesh;
+      for (let i = 0; i < items.length; i++) {
+        const b = items[i];
+        let rel = (b.worldZ - d) % b.cycle;
+        if (rel < -28) rel += b.cycle;
+        const wz = d + rel;
+        let clear = rel > -22 && rel < c.roadFarZ + 10;
+        if (clear && b.side === 1) {
+          for (let f = 0; f < visibleFacs.length; f++) {
+            if (Math.abs(wz - visibleFacs[f].worldZ) < c.bgFacilityClearance) {
+              clear = false;
+              break;
+            }
+          }
+        }
+        if (clear) {
+          dummy.position.set(
+            this.roadCenterAtRel(rel) + b.side * (roadHalf + b.depthOffset),
+            0,
+            -rel
+          );
+          dummy.rotation.set(
+            0,
+            curveHeadingAt(wz, c) + (b.side === -1 ? Math.PI : 0),
+            0
+          );
+          dummy.scale.set(b.sx, b.sy, b.sz);
+          dummy.updateMatrix();
+          im.setMatrixAt(i, dummy.matrix);
+        } else {
+          im.setMatrixAt(i, this._hiddenMatrix);
+        }
       }
+      im.instanceMatrix.needsUpdate = true;
     }
 
-    // 6. 自車配置（道路リボンの実中心 + _playerX * laneWidth）
+    // 5. 他車 InstancedMesh 更新
+    for (const kind of Object.keys(this.trafficGroups)) {
+      const grp = this.trafficGroups[kind];
+      const slots = grp.slots;
+      for (let i = 0; i < slots.length; i++) {
+        const car = slots[i];
+        const rel = car.worldZ - d;
+        if (car.active && rel > -14 && rel < c.roadFarZ) {
+          dummy.position.set(
+            this.roadCenterAtRel(rel) + car.lane * c.laneWidth,
+            0,
+            -rel
+          );
+          dummy.rotation.set(0, curveHeadingAt(car.worldZ, c), 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          grp.bodyMesh.setMatrixAt(car.localIdx, dummy.matrix);
+          grp.trimMesh.setMatrixAt(car.localIdx, dummy.matrix);
+
+          dummy.position.y = 0.02;
+          dummy.rotation.x = -Math.PI / 2;
+          dummy.updateMatrix();
+          this.trafficShadowMesh.setMatrixAt(car.shadowIdx, dummy.matrix);
+        } else {
+          grp.bodyMesh.setMatrixAt(car.localIdx, this._hiddenMatrix);
+          grp.trimMesh.setMatrixAt(car.localIdx, this._hiddenMatrix);
+          this.trafficShadowMesh.setMatrixAt(car.shadowIdx, this._hiddenMatrix);
+        }
+      }
+      grp.bodyMesh.instanceMatrix.needsUpdate = true;
+      grp.trimMesh.instanceMatrix.needsUpdate = true;
+    }
+    this.trafficShadowMesh.instanceMatrix.needsUpdate = true;
+
+    // 6. 自車配置
     const lateralVel = (this._playerX - this._prevPlayerX) / Math.max(0.001, dt);
     this._impactPitch *= Math.max(0, 1 - dt * 9);
     this._impactRoll *= Math.max(0, 1 - dt * 10);
@@ -685,14 +815,14 @@ export class ThreeDriveScene {
         game.state === 'stopped' ||
         this.blockedByTraffic ||
         this.shake > 0.2;
-      this.playerCar.userData.brakeMat.emissiveIntensity = braking ? 2.2 : 0.85;
+      this.playerCar.userData.brakeMat.color.setHex(braking ? 0xff7066 : 0xb81f1a);
     }
     if (this.playerCar.userData.marker) {
       this.playerCar.userData.marker.position.y =
         1.85 + Math.sin(performance.now() * 0.006) * 0.07;
     }
 
-    // 7. カメラ追従（道路中心の 1.0 倍基準＋強い自車車線追従で中央に映す）
+    // 7. カメラ追従
     let shakeX = 0;
     let shakeY = 0;
     if (this.shake > 0) {

@@ -1,11 +1,15 @@
 /**
- * ドライブサバイバル — 設定・バランス調整パラメータ & 共通カーブ関数
+ * がまんドライブ — 設定・バランス調整パラメータ & 共通カーブ関数
  *
  * ゲームバランスや3D描画の調整は基本的にこのファイル内の CONFIG を変更する。
  */
 
 export const CONFIG = {
-  // --- ゲージ・サバイバルバランス（プロトタイプ準拠） ---
+  // --- タイトル・SNSシェア設定 ---
+  gameTitle: 'がまんドライブ',
+  shareHashtag: '#がまんドライブ',
+
+  // --- ゲージ・サバイバルバランス ---
   speedKmPerSec: 2.0,
   gaugeMax: 100,
   cautionThreshold: 42,
@@ -19,6 +23,22 @@ export const CONFIG = {
   rampPerKm: 0.001,
   collisionGaugePenalty: 6,
 
+  // --- 称号システム判定しきい値 ---
+  titleRules: {
+    noDamageMinKm: 100,
+    restMasterMinStops: 8,
+    bumperMinCollisions: 5,
+    earlyLimitMaxKm: 10,
+    distanceTiers: [
+      { minKm: 300, title: '伝説のロングドライバー', suffix: '制覇、伝説のロングドライバーとなりました！' },
+      { minKm: 200, title: '鉄人ドライバー', suffix: '爆走。もはや鉄人です！' },
+      { minKm: 120, title: '長距離ドライバー', suffix: '走破。長距離ドライバーの仲間入りです！' },
+      { minKm: 80, title: '週末ドライバー', suffix: '走破しました！' },
+      { minKm: 40, title: '街乗りドライバー', suffix: '走破しました！' },
+      { minKm: 0, title: '見習いドライバー', suffix: '走行しました！' },
+    ],
+  },
+
   // --- 施設出現・停車システム（実距離ベース + 4〜8秒間隔準拠） ---
   facilityIntervalMin: 4, // 秒（scrollSpeed換算で120m）
   facilityIntervalMax: 8, // 秒（scrollSpeed換算で240m）
@@ -28,8 +48,8 @@ export const CONFIG = {
   facilityExitSec: 0.9, // 建物前から右車線への合流所要時間
 
   // 実距離判定（建物前・横にいる間だけ停車可能）
-  facilitySpawnDist: 360,
-  facilityAdvanceSignOffset: 115, // 施設の何m手前に予告看板を置くか
+  facilitySpawnDist: 250,
+  facilityAdvanceSignOffset: 110, // 施設の何m手前に予告看板を置くか
   facilityStopStartDist: 88, // 建物の手前・アプローチレーン入口から停車可能
   facilityStopEndDist: -24, // 建物を過ぎると停車不可
   facilityCullDist: -75,
@@ -42,7 +62,6 @@ export const CONFIG = {
       recover: { toilet: 70, hunger: 60, sleepy: 40, fuel: 0 },
       color: '#2e7d4f',
       accentColor: '#ffd166',
-      badgeBg: 'rgba(46, 125, 79, 0.92)',
       parkOffsetX: 4.8,
     },
     {
@@ -52,7 +71,6 @@ export const CONFIG = {
       recover: { toilet: 70, hunger: 50, sleepy: 0, fuel: 0 },
       color: '#1f7a8c',
       accentColor: '#ff7b39',
-      badgeBg: 'rgba(31, 122, 140, 0.92)',
       parkOffsetX: 4.8,
     },
     {
@@ -62,7 +80,6 @@ export const CONFIG = {
       recover: { toilet: 30, hunger: 0, sleepy: 0, fuel: 100 },
       color: '#c83e3b',
       accentColor: '#ffe066',
-      badgeBg: 'rgba(200, 62, 59, 0.92)',
       parkOffsetX: 5.5,
     },
     {
@@ -72,7 +89,6 @@ export const CONFIG = {
       recover: { toilet: 70, hunger: 0, sleepy: 60, fuel: 0 },
       color: '#3461a8',
       accentColor: '#9be0ff',
-      badgeBg: 'rgba(52, 97, 168, 0.92)',
       parkOffsetX: 4.8,
     },
   ],
@@ -96,13 +112,13 @@ export const CONFIG = {
     fuel: 'ガス欠で止まってしまった…',
   },
 
-  // --- 道路・カーブ・3Dシーン（メートル相当） ---
+  // --- 道路・カーブ・3Dシーン（軽量化チューニング済み） ---
   laneWidth: 3.0, // 1車線幅（道路舗装幅 = laneWidth × 3 = 9.0m）
   roadShoulderWidth: 1.4, // 左右の路肩幅
   carWidth: 1.68, // 車幅（車線幅の0.56）
-  roadRibbonSlices: 130, // 単一リボンジオメトリの分割数
-  roadNearZ: -16, // リボン手前端（カメラ後方まで伸ばす）
-  roadFarZ: 410, // リボン奥端
+  roadRibbonSlices: 64, // 単一リボンジオメトリの分割数（軽量かつ手前カーブは密）
+  roadNearZ: -14, // リボン手前端
+  roadFarZ: 280, // リボン奥端（視界距離短縮で負荷軽減）
   roadTileLength: 16, // 道路テクスチャの1リピート長（m）
 
   scrollSpeed: 30, // 自車の進行速度（m/秒）
@@ -114,7 +130,7 @@ export const CONFIG = {
 
   trafficIntervalMin: 1.4,
   trafficIntervalMax: 3.0,
-  trafficSpawnDist: 380,
+  trafficSpawnDist: 265,
   trafficColors: [0x5c9ad2, 0xd9b85f, 0x7bc47f, 0xd86c9a, 0xa8b4be, 0xe8edf2],
 
   playerCarZ: 2.0, // 自車のワールド前方基準（scene内では z = -2.0）
@@ -128,13 +144,19 @@ export const CONFIG = {
   cameraHeight: 3.5,
   cameraBack: 7.8,
   cameraFov: 64,
-  maxPixelRatio: 1.5,
+  cameraFar: 320,
+  fogNear: 65,
+  fogFar: 255,
+
+  maxPixelRatio: 1.25,
+  mobileMaxPixelRatio: 1.0,
+  minPixelRatio: 0.75,
 
   // --- 路側物・背景建物 ---
-  roadsideCount: 24,
-  roadsideSpacing: 19,
-  bgBuildingCount: 28,
-  bgBuildingSpacing: 22,
+  roadsideCount: 18,
+  roadsideSpacing: 18,
+  bgBuildingCount: 20,
+  bgBuildingSpacing: 19,
   bgFacilityClearance: 76, // 施設周囲はこの距離だけ右側の背景建物を非表示にする
   roadsideFacilityClearance: 68, // 施設周囲はこの距離だけ右側の木/街灯を非表示にする
 

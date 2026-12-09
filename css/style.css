@@ -115,6 +115,27 @@ body {
   color: #ff9bb3;
 }
 
+.mute-btn {
+  width: 30px;
+  height: 30px;
+  border: 1px solid #354759;
+  border-radius: 8px;
+  background: #202c39;
+  color: #f3f7fa;
+  font-size: 14px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  touch-action: manipulation;
+}
+
+.mute-btn.muted {
+  opacity: 0.6;
+}
+
 /* 3Dステージ */
 .stage-wrap {
   position: relative;

@@ -73,59 +73,60 @@ export function mergePartsToGeometry(parts, withVertexColor = true) {
 /**
  * 道路リボンの連続テクスチャを生成する
  */
-export function createRoadTexture(config, maxAnisotropy = 2) {
+export function createRoadTexture(config, maxAnisotropy = 4) {
+  const size = 512;
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d');
 
   const totalW = config.laneWidth * 3 + config.roadShoulderWidth * 2;
   const shoulderRatio = config.roadShoulderWidth / totalW;
-  const roadStart = shoulderRatio * 256;
-  const roadEnd = (1 - shoulderRatio) * 256;
+  const roadStart = shoulderRatio * size;
+  const roadEnd = (1 - shoulderRatio) * size;
   const roadPx = roadEnd - roadStart;
 
   ctx.fillStyle = '#333940';
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillRect(0, 0, size, size);
 
   ctx.fillStyle = '#474e57';
-  ctx.fillRect(roadStart, 0, roadPx, 256);
+  ctx.fillRect(roadStart, 0, roadPx, size);
 
-  for (let i = 0; i < 650; i++) {
+  for (let i = 0; i < 2000; i++) {
     const nx = roadStart + Math.random() * roadPx;
-    const ny = Math.random() * 256;
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.06)';
-    ctx.fillRect(nx, ny, 1.5, 3);
+    const ny = Math.random() * size;
+    ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.065)';
+    ctx.fillRect(nx, ny, 2, 4);
   }
 
   for (let lane = 0; lane < 3; lane++) {
     const cx = roadStart + ((lane + 0.5) / 3) * roadPx;
     const lanePx = roadPx / 3;
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.065)';
-    ctx.fillRect(cx - lanePx * 0.24, 0, lanePx * 0.14, 256);
-    ctx.fillRect(cx + lanePx * 0.1, 0, lanePx * 0.14, 256);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.068)';
+    ctx.fillRect(cx - lanePx * 0.24, 0, lanePx * 0.14, size);
+    ctx.fillRect(cx + lanePx * 0.1, 0, lanePx * 0.14, size);
   }
 
   ctx.fillStyle = '#eef2f5';
-  ctx.fillRect(roadStart + 2, 0, 4, 256);
-  ctx.fillRect(roadEnd - 6, 0, 4, 256);
+  ctx.fillRect(roadStart + 3, 0, 7, size);
+  ctx.fillRect(roadEnd - 10, 0, 7, size);
 
-  ctx.fillStyle = '#5f6873';
-  ctx.fillRect(0, 0, 3, 256);
-  ctx.fillRect(253, 0, 3, 256);
+  ctx.fillStyle = '#687380';
+  ctx.fillRect(0, 0, 6, size);
+  ctx.fillRect(size - 6, 0, 6, size);
 
   ctx.fillStyle = '#f5d25d';
-  const dash1X = roadStart + roadPx / 3 - 2;
-  const dash2X = roadStart + (roadPx * 2) / 3 - 2;
-  for (const y0 of [12, 140]) {
-    ctx.fillRect(dash1X, y0, 4, 66);
-    ctx.fillRect(dash2X, y0, 4, 66);
+  const dash1X = roadStart + roadPx / 3 - 3;
+  const dash2X = roadStart + (roadPx * 2) / 3 - 3;
+  for (const y0 of [24, 280]) {
+    ctx.fillRect(dash1X, y0, 6, 132);
+    ctx.fillRect(dash2X, y0, 6, 132);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = Math.min(4, maxAnisotropy);
+  tex.anisotropy = Math.min(8, maxAnisotropy);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
@@ -165,29 +166,49 @@ export function createGrassTexture(maxAnisotropy = 2) {
  * 背景ビル用の共通窓グリッドテクスチャ（白壁ベースなので InstancedMesh.setColorAt で色変え可能）
  */
 export function createWindowTexture(rows = 5, cols = 3) {
+  const w = 192;
+  const h = 256;
   const canvas = document.createElement('canvas');
-  canvas.width = 96;
-  canvas.height = 144;
+  canvas.width = w;
+  canvas.height = h;
   const ctx = canvas.getContext('2d');
 
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, 96, 144);
+  ctx.fillRect(0, 0, w, h);
 
-  const padX = 10;
-  const padY = 12;
-  const cellW = (96 - padX * 2) / cols;
-  const cellH = (144 - padY * 2) / rows;
-  const winW = cellW * 0.62;
+  // 階ごとの水平モール
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.07)';
+  for (let r = 1; r < rows; r++) {
+    ctx.fillRect(0, (h / rows) * r, w, 3);
+  }
+
+  const padX = 18;
+  const padY = 18;
+  const cellW = (w - padX * 2) / cols;
+  const cellH = (h - padY * 2) / rows;
+  const winW = cellW * 0.64;
   const winH = cellH * 0.56;
 
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
       const x = padX + c * cellW + (cellW - winW) / 2;
       const y = padY + r * cellH + (cellH - winH) / 2;
-      ctx.fillStyle = '#384654';
+      // 窓枠
+      ctx.fillStyle = '#24303c';
+      ctx.fillRect(x - 2, y - 2, winW + 4, winH + 4);
+      // ガラス面（一部だけほのかに明かりを灯す）
+      const lit = (r * 3 + c) % 7 === 2;
+      ctx.fillStyle = lit ? '#7d8a72' : '#384858';
       ctx.fillRect(x, y, winW, winH);
+      // 空反射ハイライト
+      ctx.fillStyle = 'rgba(180, 220, 255, 0.16)';
+      ctx.fillRect(x + 1, y + 1, winW - 2, Math.max(3, winH * 0.25));
     }
   }
+
+  // 1階エントランス帯
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+  ctx.fillRect(0, h - 10, w, 10);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -339,6 +360,28 @@ export function createPlayerCarModel(cache, carWidth = 1.68) {
       z: length / 2 + 0.04,
       color: plateColor,
     },
+    // リアガラスの反射ハイライト帯
+    {
+      geo: new THREE.BoxGeometry(carWidth * 0.72, 0.07, 0.03),
+      y: 0.32 + lowerH + 0.33,
+      z: 1.05,
+      color: 0x4b6e8a,
+    },
+    // マフラー2本出し
+    {
+      geo: new THREE.BoxGeometry(0.11, 0.08, 0.14),
+      x: -0.48,
+      y: 0.24,
+      z: length / 2 + 0.02,
+      color: rimColor,
+    },
+    {
+      geo: new THREE.BoxGeometry(0.11, 0.08, 0.14),
+      x: 0.48,
+      y: 0.24,
+      z: length / 2 + 0.02,
+      color: rimColor,
+    },
   ];
 
   for (const side of [-1, 1]) {
@@ -395,6 +438,7 @@ export function createPlayerCarModel(cache, carWidth = 1.68) {
     mergePartsToGeometry(parts, true),
     cache.vertexLambertMat
   );
+  mainMesh.castShadow = true;
   group.add(mainMesh);
 
   // テールランプ（ブレーキ時に明るく光るため独立マテリアルで1メッシュに結合）
@@ -554,9 +598,11 @@ export function createTrafficArchetypeGeometries(kind, carWidth = 1.68) {
 
 /**
  * 施設タイプごとの3D建物コンプレックス（2ドローコール: 結合済み建物+舗装 / 看板面）
+ * 建物の奥端で停車エリア・舗装を完全に打ち切り、通り過ぎ後に止まれそうな場所が残らないようにする。
  */
 export function createFacilityComplex(facility, cache) {
   const parkX = facility.parkOffsetX || 4.8;
+  const halfZ = facility.buildingHalfZ || 6;
   const apronCol = 0x525a63;
   const whiteLine = 0xf1f5f9;
   const bayYellow = 0xffd166;
@@ -564,23 +610,37 @@ export function createFacilityComplex(facility, cache) {
   const glassCol = 0x7bc8ec;
   const poleCol = 0x2d3748;
 
+  // 駐車エプロンは z = +(halfZ+3) .. -(halfZ+1.5) で建物の奥端にピッタリ揃える
+  const apronFront = halfZ + 3;
+  const apronBack = -(halfZ + 1.5);
+  const apronLen = apronFront - apronBack;
+  const apronCenterZ = (apronFront + apronBack) / 2;
+
+  // 進入レーンは z = +68（停車可能開始位置）からエプロン手前まで
+  const approachStart = 68;
+  const approachLen = approachStart - apronFront;
+  const approachCenterZ = (approachStart + apronFront) / 2;
+
   const parts = [
-    // 駐車エプロン + 進入(z=+17..+72)・合流(z=-17..-58)レーン
-    { geo: new THREE.BoxGeometry(15, 0.08, 34), x: 7.5, y: 0.01, color: apronCol },
-    { geo: new THREE.BoxGeometry(5.5, 0.08, 55), x: 2.75, y: 0.01, z: 44.5, color: apronCol },
-    { geo: new THREE.BoxGeometry(5.5, 0.08, 41), x: 2.75, y: 0.01, z: -37.5, color: apronCol },
-    // 停止枠（黄色）
-    { geo: new THREE.PlaneGeometry(2.6, 0.18), x: parkX, y: 0.065, z: -2.4, rx: -Math.PI / 2, color: bayYellow },
-    { geo: new THREE.PlaneGeometry(2.6, 0.18), x: parkX, y: 0.065, z: 2.4, rx: -Math.PI / 2, color: bayYellow },
-    { geo: new THREE.PlaneGeometry(0.18, 4.9), x: parkX + 1.3, y: 0.065, rx: -Math.PI / 2, color: bayYellow },
+    { geo: new THREE.BoxGeometry(15, 0.08, apronLen), x: 7.5, y: 0.01, z: apronCenterZ, color: apronCol },
+    { geo: new THREE.BoxGeometry(5.5, 0.08, approachLen), x: 2.75, y: 0.01, z: approachCenterZ, color: apronCol },
+    // 進入ゾーンガイドライン（z = +68 から建物正面停止枠 z = 0 まで）
+    { geo: new THREE.PlaneGeometry(0.28, 68), x: 0.35, y: 0.06, z: 34, rx: -Math.PI / 2, color: 0x7ae582 },
+    // 建物奥端の終了縁石バー（これより先には停車不可）
+    { geo: new THREE.BoxGeometry(14.5, 0.14, 0.55), x: 7.5, y: 0.07, z: apronBack + 0.3, color: 0xd93834 },
+    // 建物正面(z = 0)の黄色い停止枠
+    { geo: new THREE.PlaneGeometry(2.8, 0.2), x: parkX, y: 0.068, z: -2.4, rx: -Math.PI / 2, color: bayYellow },
+    { geo: new THREE.PlaneGeometry(2.8, 0.2), x: parkX, y: 0.068, z: 2.4, rx: -Math.PI / 2, color: bayYellow },
+    { geo: new THREE.PlaneGeometry(0.2, 5.0), x: parkX + 1.4, y: 0.068, rx: -Math.PI / 2, color: bayYellow },
     // パイロン看板支柱＆板
-    { geo: new THREE.CylinderGeometry(0.18, 0.22, 6.6, 8), x: 2.2, y: 3.3, z: 12.5, color: poleCol },
-    { geo: new THREE.BoxGeometry(4.2, 2.9, 0.28), x: 2.2, y: 6.5, z: 12.5, color: 0xffffff },
+    { geo: new THREE.CylinderGeometry(0.18, 0.22, 6.6, 8), x: 2.2, y: 3.3, z: halfZ + 1.5, color: poleCol },
+    { geo: new THREE.BoxGeometry(4.2, 2.9, 0.28), x: 2.2, y: 6.5, z: halfZ + 1.5, color: 0xffffff },
   ];
 
-  for (const lz of [-11, -5.5, 0, 5.5, 11]) {
+  // 駐車マス白線は建物長さに合わせた範囲内のみに配置
+  for (let lz = -(halfZ - 2); lz <= halfZ - 1; lz += 5.5) {
     parts.push({
-      geo: new THREE.PlaneGeometry(3.6, 0.14),
+      geo: new THREE.PlaneGeometry(3.4, 0.14),
       x: 4.8,
       y: 0.06,
       z: lz,
@@ -588,24 +648,26 @@ export function createFacilityComplex(facility, cache) {
       color: whiteLine,
     });
   }
-  for (const gz of [-15.5, 15.5]) {
-    parts.push({
-      geo: new THREE.PlaneGeometry(0.35, 3.2),
-      x: 0.9,
-      y: 0.06,
-      z: gz,
-      rx: -Math.PI / 2,
-      rz: gz < 0 ? 0.5 : -0.5,
-      color: 0xf5d25d,
-    });
-  }
+  // 入口ガイド斜線のみ（出口側の延長斜線は置かない）
+  parts.push({
+    geo: new THREE.PlaneGeometry(0.35, 3.2),
+    x: 0.9,
+    y: 0.06,
+    z: apronFront - 1.2,
+    rx: -Math.PI / 2,
+    rz: -0.5,
+    color: 0xf5d25d,
+  });
 
   if (facility.type === 'sa') {
     parts.push(
       { geo: new THREE.BoxGeometry(7.2, 4.4, 20), x: 11.6, y: 2.2, color: wallCol },
       { geo: new THREE.BoxGeometry(8.2, 1.1, 21), x: 11.6, y: 4.8, color: 0x2e7d4f },
       { geo: new THREE.BoxGeometry(0.2, 2.4, 14), x: 7.95, y: 1.4, color: glassCol },
-      { geo: new THREE.BoxGeometry(2.6, 0.25, 12), x: 6.8, y: 3.1, color: 0xffd166 }
+      { geo: new THREE.BoxGeometry(2.6, 0.25, 12), x: 6.8, y: 3.1, color: 0xffd166 },
+      { geo: new THREE.BoxGeometry(0.28, 2.5, 0.22), x: 7.92, y: 1.4, z: -2.2, color: poleCol },
+      { geo: new THREE.BoxGeometry(0.28, 2.5, 0.22), x: 7.92, y: 1.4, z: 2.2, color: poleCol },
+      { geo: new THREE.BoxGeometry(2.2, 0.7, 3.2), x: 11.6, y: 5.7, z: -4.0, color: 0x94a3b8 }
     );
   } else if (facility.type === 'conv') {
     parts.push(
@@ -613,7 +675,9 @@ export function createFacilityComplex(facility, cache) {
       { geo: new THREE.BoxGeometry(6.3, 0.28, 13.3), x: 11.0, y: 3.75, color: 0xff7b39 },
       { geo: new THREE.BoxGeometry(6.3, 0.28, 13.3), x: 11.0, y: 4.03, color: 0x24a168 },
       { geo: new THREE.BoxGeometry(6.3, 0.28, 13.3), x: 11.0, y: 4.31, color: 0x1f7a8c },
-      { geo: new THREE.BoxGeometry(0.18, 2.3, 9.6), x: 7.95, y: 1.3, color: glassCol }
+      { geo: new THREE.BoxGeometry(0.18, 2.3, 9.6), x: 7.95, y: 1.3, color: glassCol },
+      { geo: new THREE.BoxGeometry(0.24, 2.3, 0.2), x: 7.92, y: 1.3, z: -1.6, color: poleCol },
+      { geo: new THREE.BoxGeometry(0.24, 2.3, 0.2), x: 7.92, y: 1.3, z: 1.6, color: poleCol }
     );
   } else if (facility.type === 'gas') {
     parts.push(
@@ -646,18 +710,25 @@ export function createFacilityComplex(facility, cache) {
         sz: 1.45,
         color: 0x3461a8,
       },
-      { geo: new THREE.BoxGeometry(0.18, 2.0, 7.0), x: 7.95, y: 1.2, color: glassCol }
+      { geo: new THREE.BoxGeometry(0.18, 2.0, 7.0), x: 7.95, y: 1.2, color: glassCol },
+      { geo: new THREE.BoxGeometry(0.65, 1.8, 1.0), x: 7.95, y: 0.9, z: 4.2, color: 0x2563eb }
     );
   }
 
   const group = new THREE.Group();
-  group.add(new THREE.Mesh(mergePartsToGeometry(parts, true), cache.vertexLambertMat));
+  const buildingMesh = new THREE.Mesh(
+    mergePartsToGeometry(parts, true),
+    cache.vertexLambertMat
+  );
+  buildingMesh.castShadow = true;
+  buildingMesh.receiveShadow = true;
+  group.add(buildingMesh);
 
   const signFace = new THREE.Mesh(
     new THREE.PlaneGeometry(4.0, 2.7),
     new THREE.MeshBasicMaterial({ map: createFacilitySignTexture(facility, false) })
   );
-  signFace.position.set(2.2, 6.5, 12.66);
+  signFace.position.set(2.2, 6.5, halfZ + 1.66);
   group.add(signFace);
 
   return group;
@@ -698,6 +769,9 @@ export function createBgBuildingAssets() {
     [
       { geo: new THREE.BoxGeometry(6.4, 4.2, 6.6), y: 2.1, color: 0xc9c2b2 },
       { geo: new THREE.ConeGeometry(5.3, 2.4, 4), y: 5.3, ry: Math.PI / 4, color: 0x6b5344 },
+      { geo: new THREE.BoxGeometry(0.14, 1.5, 1.1), x: -3.22, y: 0.85, z: -1.4, color: 0x5c4738 },
+      { geo: new THREE.BoxGeometry(0.14, 1.1, 1.5), x: -3.22, y: 2.2, z: 1.2, color: 0x3b4d5e },
+      { geo: new THREE.BoxGeometry(0.14, 1.1, 1.5), x: 3.22, y: 2.2, z: 1.2, color: 0x3b4d5e },
     ],
     true
   );
@@ -706,6 +780,7 @@ export function createBgBuildingAssets() {
     [
       { geo: new THREE.BoxGeometry(1, 1, 1), y: 0.5, color: 0x727b84 },
       { geo: new THREE.BoxGeometry(1.04, 0.1, 1.04), y: 1.05, color: 0x4b535c },
+      { geo: new THREE.BoxGeometry(1.02, 0.18, 0.72), y: 0.62, color: 0x3b4b5c },
     ],
     true
   );

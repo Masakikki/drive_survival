@@ -15,11 +15,7 @@ import {
 } from './models.js';
 
 /**
- * Three.js 3Dシーン（軽量化版: InstancedMesh + ジオメトリ結合 + 連続リボン道路 + 動的DPR）
- *
- * - 他車・背景建物・路側物を InstancedMesh に統合し、ドローコール数を約1/8に削減。
- * - 毎フレームの新規オブジェクト生成（Vector3 / Array / Matrix4 等）をゼロに抑え GC を回避。
- * - フレーム時間が重い端末では自動的に pixelRatio を段階引き下げする。
+ * Three.js 3Dシーン（InstancedMesh + ジオメトリ結合 + 連続リボン道路 + 動的解像度 + 軽量シャドウ）
  */
 export class ThreeDriveScene {
   constructor(container, config = CONFIG) {
@@ -34,18 +30,22 @@ export class ThreeDriveScene {
       window.innerWidth <= 600;
     const rawDpr = window.devicePixelRatio || 1;
     const maxDpr = isMobile ? config.mobileMaxPixelRatio : config.maxPixelRatio;
-    this._currentDpr = Math.min(rawDpr, maxDpr);
+    this._targetMaxDpr = Math.min(rawDpr, maxDpr);
+    this._currentDpr = this._targetMaxDpr;
     this._avgFrameMs = 16.7;
     this._dprCheckFrames = 0;
+    this._goodPerfStreak = 0;
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !isMobile,
+      antialias: true,
       powerPreference: 'high-performance',
     });
     this.renderer.setPixelRatio(this._currentDpr);
     this.renderer.setSize(width, height, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.shadowMap.enabled = Boolean(config.enableShadows);
+    this.renderer.shadowMap.type = THREE.BasicShadowMap;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -60,12 +60,23 @@ export class ThreeDriveScene {
     );
     this.camera.position.set(0, config.cameraHeight, config.cameraBack);
 
-    const hemi = new THREE.HemisphereLight(0xf6fbff, 0x4c6b48, 1.15);
+    const hemi = new THREE.HemisphereLight(0xf6fbff, 0x4c6b48, 1.05);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xfff9ee, 1.45);
-    sun.position.set(40, 75, 30);
-    this.scene.add(sun);
+    this.sun = new THREE.DirectionalLight(0xfff9ee, 1.55);
+    this.sun.position.set(22, 42, 16);
+    this.sun.castShadow = Boolean(config.enableShadows);
+    const sSize = config.shadowMapSize || 512;
+    this.sun.shadow.mapSize.set(sSize, sSize);
+    this.sun.shadow.camera.left = -20;
+    this.sun.shadow.camera.right = 20;
+    this.sun.shadow.camera.top = 26;
+    this.sun.shadow.camera.bottom = -12;
+    this.sun.shadow.camera.near = 10;
+    this.sun.shadow.camera.far = 95;
+    this.sun.shadow.bias = -0.0015;
+    this.scene.add(this.sun);
+    this.scene.add(this.sun.target);
 
     // 毎フレーム使い回すスクラッチオブジェクト（GCゼロ）
     this._dummy = new THREE.Object3D();
@@ -172,6 +183,7 @@ export class ThreeDriveScene {
     );
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(0, -0.06, -145);
+    ground.receiveShadow = true;
     this.scene.add(ground);
 
     const mountains = new THREE.Mesh(
@@ -251,6 +263,7 @@ export class ThreeDriveScene {
       new THREE.MeshLambertMaterial({ map: this.roadTexture })
     );
     this.roadMesh.frustumCulled = false;
+    this.roadMesh.receiveShadow = true;
     this.scene.add(this.roadMesh);
   }
 
@@ -274,10 +287,11 @@ export class ThreeDriveScene {
     return centers[lo] + (centers[hi] - centers[lo]) * t;
   }
 
-  _createDynamicInstancedMesh(geo, mat, maxCount) {
+  _createDynamicInstancedMesh(geo, mat, maxCount, castShadow = false) {
     const im = new THREE.InstancedMesh(geo, mat, maxCount);
     im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     im.frustumCulled = false;
+    im.castShadow = castShadow;
     for (let i = 0; i < maxCount; i++) {
       im.setMatrixAt(i, this._hiddenMatrix);
     }
@@ -390,7 +404,7 @@ export class ThreeDriveScene {
   _buildTrafficInstanced() {
     const kinds = ['sedan', 'suv', 'van'];
     const colors = this.config.trafficColors;
-    const perKind = 5; // 計15台枠（3ドローコール×2 + 影1 = 計7ドローコール）
+    const perKind = 5;
 
     this.trafficPool = [];
     this.trafficGroups = {};
@@ -403,7 +417,8 @@ export class ThreeDriveScene {
       const bodyMesh = this._createDynamicInstancedMesh(
         bodyGeo,
         this.assets.instanceBodyMat,
-        perKind
+        perKind,
+        true
       );
       const trimMesh = this._createDynamicInstancedMesh(
         trimGeo,
@@ -473,6 +488,12 @@ export class ThreeDriveScene {
     slot.lane = lane;
     slot.worldZ = worldZ;
     slot.hit = false;
+  }
+
+  _facilityApproachLaneX() {
+    const c = this.config;
+    const roadHalf = (c.laneWidth * 3) / 2 + c.roadShoulderWidth;
+    return (roadHalf + 2.4) / c.laneWidth;
   }
 
   _facilityParkLaneX(facility) {
@@ -568,15 +589,23 @@ export class ThreeDriveScene {
           game.stopTargetWorldZ ?? this.distance + c.playerCarZ;
         const currentPlayerZ = this.distance + c.playerCarZ;
         const remZ = Math.max(0, targetWorldZ - currentPlayerZ);
-        const desiredSpeed = Math.min(c.scrollSpeed, Math.max(7.5, remZ * 1.45));
+
+        // 建物正面(targetWorldZ)まで走り、残り22m以内から滑らかに減速停止
+        const desiredSpeed =
+          remZ > 22 ? c.scrollSpeed : Math.max(4.5, remZ * 1.65);
         this.speed +=
           Math.sign(desiredSpeed - this.speed) *
-          Math.min(Math.abs(desiredSpeed - this.speed), 55 * dt);
-        dz = Math.min(remZ, Math.max(0, this.speed * dt));
+          Math.min(Math.abs(desiredSpeed - this.speed), 60 * dt);
+        dz =
+          remZ <= 0.25
+            ? remZ
+            : Math.min(remZ, Math.max(0, this.speed * dt));
         this.distance += dz;
 
-        if (remZ < 0.9 && Math.abs(this._playerX - parkLaneX) < 0.22) {
+        const nextRemZ = Math.max(0, remZ - dz);
+        if (nextRemZ <= 0.25 && Math.abs(this._playerX - parkLaneX) <= 0.14) {
           this.speed = 0;
+          this._playerX = parkLaneX;
           game.completeFacilityEntry();
         }
       } else if (game.stopPhase === 'parked') {
@@ -597,13 +626,21 @@ export class ThreeDriveScene {
     let targetLaneX = this.playerLane;
     let latRate = 10.5;
     if (game.state === 'stopped') {
-      if (game.stopPhase === 'entering' || game.stopPhase === 'parked') {
-        targetLaneX = this._facilityParkLaneX(game.stoppedFacility);
-        latRate = 5.6;
+      const parkLaneX = this._facilityParkLaneX(game.stoppedFacility);
+      if (game.stopPhase === 'entering') {
+        const targetWorldZ =
+          game.stopTargetWorldZ ?? this.distance + c.playerCarZ;
+        const remZ = Math.max(0, targetWorldZ - (this.distance + c.playerCarZ));
+        // まず進入レーンへ寄り、建物前18m以内で建物正面の停止枠へ入る
+        targetLaneX = remZ > 18 ? this._facilityApproachLaneX() : parkLaneX;
+        latRate = 6.5;
+      } else if (game.stopPhase === 'parked') {
+        targetLaneX = parkLaneX;
+        latRate = 14.0;
       } else if (game.stopPhase === 'exiting') {
         this.playerLane = 1;
         targetLaneX = 1;
-        latRate = 5.2;
+        latRate = 5.5;
       }
     }
 
@@ -625,15 +662,32 @@ export class ThreeDriveScene {
     if (rawFrameMs <= 0 || rawFrameMs > 250) return;
     this._avgFrameMs = this._avgFrameMs * 0.92 + rawFrameMs * 0.08;
     this._dprCheckFrames += 1;
-    if (this._dprCheckFrames < 60) return;
+    if (this._dprCheckFrames < 45) return;
     this._dprCheckFrames = 0;
 
-    if (this._avgFrameMs > 28 && this._currentDpr > this.config.minPixelRatio) {
-      this._currentDpr = Math.max(
-        this.config.minPixelRatio,
-        Number((this._currentDpr - 0.15).toFixed(2))
-      );
-      this.renderer.setPixelRatio(this._currentDpr);
+    if (this._avgFrameMs > 24) {
+      this._goodPerfStreak = 0;
+      if (this._currentDpr > this.config.minPixelRatio) {
+        this._currentDpr = Math.max(
+          this.config.minPixelRatio,
+          Number((this._currentDpr - 0.2).toFixed(2))
+        );
+        this.renderer.setPixelRatio(this._currentDpr);
+      } else if (this._avgFrameMs > 30 && this.renderer.shadowMap.enabled) {
+        this.renderer.shadowMap.enabled = false;
+      }
+    } else if (this._avgFrameMs < 18.5) {
+      this._goodPerfStreak += 1;
+      if (this._goodPerfStreak >= 2 && this._currentDpr < this._targetMaxDpr) {
+        this._goodPerfStreak = 0;
+        this._currentDpr = Math.min(
+          this._targetMaxDpr,
+          Number((this._currentDpr + 0.1).toFixed(2))
+        );
+        this.renderer.setPixelRatio(this._currentDpr);
+      }
+    } else {
+      this._goodPerfStreak = 0;
     }
   }
 
@@ -837,7 +891,14 @@ export class ThreeDriveScene {
         1.85 + Math.sin(performance.now() * 0.006) * 0.07;
     }
 
-    // 7. カメラ追従
+    // 7. 太陽光シャドウを自車周辺のみに追従させる
+    if (this.renderer.shadowMap.enabled) {
+      const focusX = this.roadCenterAtRel(10);
+      this.sun.target.position.set(focusX, 0, -10);
+      this.sun.position.set(focusX + 22, 42, 6);
+    }
+
+    // 8. カメラ追従（停車中は建物正面と自車が見やすいアングルへ）
     let shakeX = 0;
     let shakeY = 0;
     if (this.shake > 0) {
@@ -849,8 +910,10 @@ export class ThreeDriveScene {
 
     const tangentShift =
       curveSlopeAt(playerWorldZ, c) * (c.cameraBack - c.playerCarZ) * 0.45;
-    const camFollowRatio = game.state === 'stopped' ? 0.86 : 0.78;
-    const lookFollowRatio = game.state === 'stopped' ? 0.72 : 0.58;
+    const isStopped = game.state === 'stopped';
+    const camFollowRatio = isStopped ? 0.88 : 0.78;
+    const lookFollowRatio = isStopped ? 0.75 : 0.58;
+    const buildingLookShift = isStopped && game.stopPhase === 'parked' ? 1.8 : 0;
 
     this.camera.position.set(
       playerRoadCenter - tangentShift + this._playerX * c.laneWidth * camFollowRatio + shakeX,
@@ -858,7 +921,7 @@ export class ThreeDriveScene {
       c.cameraBack
     );
     this.camera.lookAt(
-      this.roadCenterAtRel(28) + this._playerX * c.laneWidth * lookFollowRatio,
+      this.roadCenterAtRel(28) + this._playerX * c.laneWidth * lookFollowRatio + buildingLookShift,
       1.15,
       -28
     );

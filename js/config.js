@@ -43,17 +43,17 @@ export const CONFIG = {
   // --- 施設出現・停車システム（実距離ベース + 4〜8秒間隔準拠） ---
   facilityIntervalMin: 4, // 秒（scrollSpeed換算で120m）
   facilityIntervalMax: 8, // 秒（scrollSpeed換算で240m）
-  facilityWindowSec: 2.6, // 停車可能ウィンドウの基準時間
+  facilityWindowSec: 2.3, // 停車可能ウィンドウの基準時間
   stopDurationSec: 3,
   facilityEnterFallbackSec: 1.0, // シーン無しテスト用フォールバック進入時間
   facilityExitSec: 0.9, // 建物前から右車線への合流所要時間
 
-  // 実距離判定（入口レーン開始〜建物先端を通り過ぎるまでのみ停車可能）
+  // 実距離判定（進入レーン開始 z=+68 〜 建物正面中心 z=-1.0 までのみ停車可能）
   carHalfLength: 2.0,
   facilitySpawnDist: 250,
   facilityAdvanceSignOffset: 110, // 施設の何m手前に予告看板を置くか
-  facilityStopStartDist: 72, // 進入レーン入口 (z = +72) から停車可能
-  facilityStopEndDist: -6, // 各施設の buildingHalfZ に基づくフォールバック値
+  facilityStopStartDist: 68, // 進入レーン入口 (z = +68) から停車可能
+  facilityStopEndDist: -1.0, // 建物正面を過ぎたら即停車不可
   facilityCullDist: -75,
 
   facilities: [
@@ -122,7 +122,7 @@ export const CONFIG = {
   laneWidth: 3.0, // 1車線幅（道路舗装幅 = laneWidth × 3 = 9.0m）
   roadShoulderWidth: 1.4, // 左右の路肩幅
   carWidth: 1.68, // 車幅（車線幅の0.56）
-  roadRibbonSlices: 64, // 単一リボンジオメトリの分割数（軽量かつ手前カーブは密）
+  roadRibbonSlices: 96, // 単一リボンジオメトリの分割数（軽量かつ滑らかなカーブ）
   roadNearZ: -14, // リボン手前端
   roadFarZ: 280, // リボン奥端（視界距離短縮で負荷軽減）
   roadTileLength: 16, // 道路テクスチャの1リピート長（m）
@@ -154,19 +154,22 @@ export const CONFIG = {
   fogNear: 65,
   fogFar: 255,
 
-  maxPixelRatio: 1.25,
-  mobileMaxPixelRatio: 1.0,
+  maxPixelRatio: 2.0,
+  mobileMaxPixelRatio: 1.75,
   minPixelRatio: 0.75,
+  enableShadows: true,
+  shadowMapSize: 512,
 
   // --- 路側物・背景建物 ---
   roadsideCount: 18,
   roadsideSpacing: 18,
   bgBuildingCount: 20,
   bgBuildingSpacing: 19,
-  bgFacilityClearance: 82, // 施設周囲はこの距離だけ右側の背景建物を非表示にする
-  roadsideFacilityClearance: 76, // 施設周囲はこの距離だけ右側の木/街灯を非表示にする
+  bgFacilityClearance: 80, // 施設周囲はこの距離だけ右側の背景建物を非表示にする
+  roadsideFacilityClearance: 74, // 施設周囲はこの距離だけ右側の木/街灯を非表示にする
 
   storageBestKey: 'drive_survival_best_km_v1',
+  storageMuteKey: 'gaman_drive_muted_v1',
 };
 
 /**

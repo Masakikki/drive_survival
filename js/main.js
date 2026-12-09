@@ -1,15 +1,17 @@
 import { CONFIG } from './config.js';
 import { DriveSurvivalGame } from './game.js';
 import { ThreeDriveScene } from './scene.js';
+import { SoundEngine } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
 
 const container = $('threeContainer');
 const game = new DriveSurvivalGame(CONFIG);
 const scene = new ThreeDriveScene(container, CONFIG);
+const sound = new SoundEngine(CONFIG);
 
 window.__driveSurvivalReady = true;
-window.__gameDebug = { game, scene, CONFIG };
+window.__gameDebug = { game, scene, sound, CONFIG };
 
 $('loadError').classList.add('hidden');
 
@@ -35,8 +37,21 @@ function saveBest(km) {
 
 let bestDistance = loadBest();
 let resultRenderedThisRun = false;
+let lastChimedFacilityId = null;
+let fanfareTimer = null;
 let toastTimer = null;
 let flashTimer = null;
+
+function syncMuteButton() {
+  const btn = $('muteBtn');
+  if (!btn) return;
+  const muted = sound.isMuted;
+  btn.textContent = muted ? '🔇' : '🔊';
+  btn.classList.toggle('muted', muted);
+  btn.setAttribute('aria-pressed', muted ? 'true' : 'false');
+}
+
+syncMuteButton();
 
 function showToast(text, durationMs = 1700) {
   const el = $('feedbackToast');
@@ -91,7 +106,6 @@ for (const key of Object.keys(CONFIG.gaugeLabels)) {
   };
 }
 
-// DOM差分キャッシュ（毎フレームの無駄な再レイアウトを防止）
 const domCache = {
   distanceText: '',
   bestText: '',
@@ -138,9 +152,11 @@ function renderHUD() {
     elBestDistance.textContent = bestText;
   }
 
+  let anyDanger = false;
   for (const key of Object.keys(gaugeEls)) {
     const g = gaugeEls[key];
     const v = Math.min(100, Math.floor(game.gauges[key]));
+    if (v >= CONFIG.warnThreshold) anyDanger = true;
     if (g.lastVal !== v) {
       g.lastVal = v;
       g.bar.style.width = `${v}%`;
@@ -156,6 +172,10 @@ function renderHUD() {
       g.lastCls = cls;
       g.bar.className = cls;
     }
+  }
+
+  if (anyDanger && game.state === 'driving') {
+    sound.playDangerWarn();
   }
 
   let statusText = '走行中';
@@ -187,6 +207,16 @@ function renderHUD() {
 
   const activeFac = game.facility;
   const approachingFac = game.approachingFacility;
+  const upcomingFac = activeFac || approachingFac;
+
+  if (
+    upcomingFac &&
+    game.state === 'driving' &&
+    upcomingFac.id !== lastChimedFacilityId
+  ) {
+    lastChimedFacilityId = upcomingFac.id;
+    sound.playFacilityApproach();
+  }
 
   if (activeFac && game.canStop) {
     if (domCache.bannerMode !== 'stoppable') {
@@ -214,7 +244,8 @@ function renderHUD() {
       domCache.facilityCountdown = cd;
       elFacilityCountdown.textContent = cd;
     }
-    const windowSec = game.getFacilityStopWindowSec(activeFac) || FACILITY_WINDOW_SEC;
+    const windowSec =
+      game.getFacilityStopWindowSec(activeFac) || FACILITY_WINDOW_SEC;
     const pct = `${Math.max(0, Math.min(100, (game.facilityTimer / windowSec) * 100)).toFixed(1)}%`;
     if (domCache.facilityPct !== pct) {
       domCache.facilityPct = pct;
@@ -248,7 +279,8 @@ function renderHUD() {
       domCache.facilityCountdown = cd;
       elFacilityCountdown.textContent = cd;
     }
-    const windowSec = game.getFacilityStopWindowSec(activeFac) || FACILITY_WINDOW_SEC;
+    const windowSec =
+      game.getFacilityStopWindowSec(activeFac) || FACILITY_WINDOW_SEC;
     const pct = `${Math.max(0, Math.min(100, (game.facilityTimer / windowSec) * 100)).toFixed(1)}%`;
     if (domCache.facilityPct !== pct) {
       domCache.facilityPct = pct;
@@ -319,7 +351,7 @@ function renderHUD() {
     }
   }
 
-  // ゲームオーバー結果画面（突入時に1回だけ描画）
+  // ゲームオーバー結果画面
   if (game.state === 'gameover') {
     if (!resultRenderedThisRun) {
       resultRenderedThisRun = true;
@@ -341,6 +373,14 @@ function renderHUD() {
       $('resultStops').textContent = String(summary.stopCount);
       $('resultCollisions').textContent = String(summary.collisionCount);
       $('shareXBtn').href = `https://twitter.com/intent/tweet?text=${encodeURIComponent(summary.shareText)}`;
+
+      sound.playGameOver();
+      clearTimeout(fanfareTimer);
+      fanfareTimer = setTimeout(() => {
+        if (game.state === 'gameover') {
+          sound.playResultFanfare(isNew || game.distance >= 80);
+        }
+      }, 520);
     }
     if (!domCache.gameoverShown) {
       domCache.gameoverShown = true;
@@ -369,6 +409,7 @@ function setStopButton(disabled, ready, text) {
 
 function handleStop() {
   if (game.tryStop()) {
+    sound.playStopJingle();
     const fac = game.stoppedFacility;
     const rec = fac ? formatRecoverSummary(fac) : '';
     showToast(`🅿 ${fac?.short || '施設'} の建物前へ停車 (${rec})`, 2400);
@@ -378,7 +419,11 @@ function handleStop() {
 let hintTimer = null;
 
 function handleStart() {
+  sound.unlock();
+  sound.playClick();
+  clearTimeout(fanfareTimer);
   resultRenderedThisRun = false;
+  lastChimedFacilityId = null;
   game.start();
   scene.reset();
   const hint = $('tapHint');
@@ -398,11 +443,20 @@ function hideHint() {
   $('tapHint')?.classList.add('fade');
 }
 
+function steerWithSound(dir) {
+  if (scene.steerBy(dir, game.state)) {
+    sound.playLaneChange();
+  }
+  game.setPlayerLane(scene.playerLane);
+}
+
 function bindHoldSteer(el, dir) {
   const down = (e) => {
     e.preventDefault();
     hideHint();
+    const prevLane = scene.playerLane;
     scene.setHoldSteer(dir, game.state);
+    if (scene.playerLane !== prevLane) sound.playLaneChange();
     game.setPlayerLane(scene.playerLane);
   };
   const up = () => {
@@ -417,29 +471,39 @@ function bindHoldSteer(el, dir) {
 bindHoldSteer($('leftBtn'), -1);
 bindHoldSteer($('rightBtn'), 1);
 
+$('muteBtn').addEventListener('click', () => {
+  sound.toggleMute();
+  syncMuteButton();
+  if (!sound.isMuted) sound.playClick();
+});
+
 $('startBtn').addEventListener('click', handleStart);
 elStopBtn.addEventListener('click', handleStop);
 $('restartBtn').addEventListener('click', handleRestart);
+$('shareXBtn').addEventListener('click', () => sound.playClick());
 
 container.addEventListener('pointerdown', (e) => {
   if (game.state !== 'driving') return;
   hideHint();
   const rect = e.currentTarget.getBoundingClientRect();
-  scene.steerBy(e.clientX - rect.left < rect.width / 2 ? -1 : 1, game.state);
-  game.setPlayerLane(scene.playerLane);
+  steerWithSound(e.clientX - rect.left < rect.width / 2 ? -1 : 1);
 });
 
 window.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
     hideHint();
     if (!e.repeat) {
+      const prev = scene.playerLane;
       scene.setHoldSteer(-1, game.state);
+      if (scene.playerLane !== prev) sound.playLaneChange();
       game.setPlayerLane(scene.playerLane);
     }
   } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
     hideHint();
     if (!e.repeat) {
+      const prev = scene.playerLane;
       scene.setHoldSteer(1, game.state);
+      if (scene.playerLane !== prev) sound.playLaneChange();
       game.setPlayerLane(scene.playerLane);
     }
   } else if (e.key === ' ' || e.key === 'Enter') {
@@ -492,14 +556,29 @@ function loop(now) {
   const dt = Math.min(0.05, rawMs / 1000);
   lastTime = now;
 
+  const prevLane = scene.playerLane;
   const motion = scene.stepMotion(dt, game);
+  if (scene.playerLane !== prevLane && game.state === 'driving') {
+    sound.playLaneChange();
+  }
   game.setPlayerLane(scene.playerLane);
   game.update(dt, motion.deltaWorldZ);
 
   if (motion.collided) {
     game.applyCollision();
+    sound.playCollision(motion.impactKind);
     triggerCollisionFeedback(motion.impactKind);
   }
+
+  const engineMode =
+    game.state === 'driving'
+      ? 'driving'
+      : game.state === 'stopped'
+        ? game.stopPhase === 'parked'
+          ? 'parked'
+          : 'driving'
+        : 'idle';
+  sound.updateEngine(scene.speed, CONFIG.scrollSpeed, engineMode);
 
   scene.renderFrame(dt, game, rawMs);
   renderHUD();

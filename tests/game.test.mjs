@@ -100,8 +100,8 @@ test('strict building-frontage facility cutoff prevents stopping after passing b
   game.update(0.1, toCenterDz);
   assert(game.facility?.id === first.id, 'stoppable right beside building');
 
-  // 建物を通り過ぎた直後 (relToPlayer < -(buildingHalfZ - carHalfLength)) は即見送り＆停車不可
-  const stopEndRel = -Math.max(0, first.buildingHalfZ - CONFIG.carHalfLength);
+  // 建物を通り過ぎた直後 (relToPlayer < facilityStopEndDist) は即見送り＆停車不可
+  const stopEndRel = CONFIG.facilityStopEndDist;
   const pastBuildingDz = first.worldZ - game.playerWorldZ - stopEndRel + 0.1;
   game.update(0.1, pastBuildingDz);
   assert(first.missed === true, 'facility marked missed immediately after passing building');
@@ -154,15 +154,15 @@ test('3-phase facility stop: entering -> parked -> exiting -> driving and preven
   assert(game.tryStop() === true, 'tryStop succeeds');
   assert(game.state === 'stopped', 'enters stopped state');
   assert(game.stopPhase === 'entering', 'starts in entering phase');
-  assert(game.stopTargetWorldZ >= first.worldZ, 'stopTargetWorldZ targets building front');
-  assert(
-    game.stopTargetWorldZ <= first.worldZ + first.buildingHalfZ,
-    'stopTargetWorldZ stays within building front'
-  );
+  assertClose(game.stopTargetWorldZ, first.worldZ, 1e-6, 'stopTargetWorldZ matches building center');
   assert(game.tryStop() === false, 'cannot double-stop');
   for (const k of Object.keys(game.gauges)) {
     assertClose(game.gauges[k], expected[k], 1e-6, `recovered ${k}`);
   }
+
+  // 3Dシーン連動(deltaWorldZ !== null)では1.0秒経過しても勝手に駐車扱いにならず進入を続ける
+  game.update(1.5, 25);
+  assert(game.stopPhase === 'entering', 'does not prematurely complete entry before scene arrival');
 
   game.completeFacilityEntry();
   assert(game.stopPhase === 'parked', 'transitions to parked phase');

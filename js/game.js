@@ -149,9 +149,8 @@ export class DriveSurvivalGame {
     return this.worldZ + this.config.playerCarZ;
   }
 
-  _facilityStopEndRel(fac) {
-    const halfZ = fac?.buildingHalfZ ?? 6;
-    return -Math.max(0, halfZ - this.config.carHalfLength);
+  _facilityStopEndRel() {
+    return this.config.facilityStopEndDist;
   }
 
   getFacilityStopWindowSec(fac) {
@@ -319,11 +318,7 @@ export class DriveSurvivalGame {
     this.stopTimer = this.config.stopDurationSec;
     this.exitTimer = 0;
     this._enterElapsed = 0;
-    const maxBuildingZ = target.worldZ + (target.buildingHalfZ ?? 6);
-    this.stopTargetWorldZ = Math.min(
-      maxBuildingZ,
-      Math.max(this.playerWorldZ + 2.5, target.worldZ)
-    );
+    this.stopTargetWorldZ = Math.max(this.playerWorldZ, target.worldZ);
     return true;
   }
 
@@ -392,7 +387,11 @@ export class DriveSurvivalGame {
     if (this.state === 'stopped') {
       if (this.stopPhase === 'entering') {
         this._enterElapsed += dt;
-        if (this._enterElapsed >= this.config.facilityEnterFallbackSec) {
+        // シーン無し単体テスト (deltaWorldZ === null) 時のみタイムアウトフォールバックを使う
+        if (
+          deltaWorldZ === null &&
+          this._enterElapsed >= this.config.facilityEnterFallbackSec
+        ) {
           this.completeFacilityEntry();
         }
       } else if (this.stopPhase === 'parked') {

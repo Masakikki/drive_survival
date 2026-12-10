@@ -140,6 +140,7 @@ export class ThreeDriveScene {
     this._steerHoldTimer = 0;
     this.shake = 0;
     this._impactPitch = 0;
+    this._brakePitch = 0;
     this._impactRoll = 0;
     this._pendingCollision = null;
     this.blockedByTraffic = false;
@@ -713,7 +714,21 @@ export class ThreeDriveScene {
     this.blockedByTraffic = false;
 
     if (driving) {
-      this.speed = Math.min(c.scrollSpeed, this.speed + 45 * dt);
+      const braking = Boolean(game.isBrakeActive);
+      const targetSpeed = braking
+        ? c.scrollSpeed * (c.brakeSpeedFactor ?? 0.4)
+        : c.scrollSpeed;
+      if (this.speed > targetSpeed) {
+        this.speed = Math.max(
+          targetSpeed,
+          this.speed - (c.brakeDecel ?? 68) * dt
+        );
+      } else if (this.speed < targetSpeed) {
+        this.speed = Math.min(
+          targetSpeed,
+          this.speed + (c.brakeRecoverAccel ?? 45) * dt
+        );
+      }
       let proposedDz = Math.max(0, this.speed * dt);
       const currentPlayerZ = this.distance + c.playerCarZ;
 
@@ -1258,18 +1273,24 @@ export class ThreeDriveScene {
     const bounce =
       driving && this.speed > 1 ? Math.sin(performance.now() * 0.012) * 0.02 : 0;
 
+    const targetBrakePitch = game.isBrakeActive ? 0.032 : 0;
+    this._brakePitch += (targetBrakePitch - this._brakePitch) * Math.min(1, dt * 10);
+
     this.playerCar.position.set(px, bounce, -c.playerCarZ);
     this.playerCar.rotation.y =
       curveHeadingAt(playerWorldZ, c) - lateralVel * 0.055;
     this.playerCar.rotation.z = -lateralVel * 0.03 + this._impactRoll;
-    this.playerCar.rotation.x = this._impactPitch;
+    this.playerCar.rotation.x = this._impactPitch + this._brakePitch;
 
     if (this.playerCar.userData.brakeMat) {
       const braking =
+        Boolean(game.isBrakeActive) ||
         game.state === 'stopped' ||
         this.blockedByTraffic ||
         this.shake > 0.2;
-      this.playerCar.userData.brakeMat.color.setHex(braking ? 0xff7066 : 0xb81f1a);
+      this.playerCar.userData.brakeMat.color.setHex(
+        game.isBrakeActive ? 0xff8a7a : braking ? 0xff7066 : 0xb81f1a
+      );
     }
     if (this.playerCar.userData.marker) {
       this.playerCar.userData.marker.position.y =

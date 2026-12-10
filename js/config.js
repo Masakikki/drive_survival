@@ -38,6 +38,12 @@ export const CONFIG = {
   trafficPoolPerKind: 7, // 他車InstancedMeshプール（3種×7 = 21台、ドローコール増なし）
   lapStartGaugeRecover: 25, // 2周目以降の周回開始時ピット補給回復量
 
+  // --- 3周目解放ブレーキ（減速）設定 ---
+  brakeUnlockLap: 3, // ブレーキ解放周回数（3周目以降で有効）
+  brakeSpeedFactor: 0.4, // 減速時の目標速度倍率（55 * 0.4 = 22.0m/s、他車最低速より遅く車間を確保）
+  brakeDecel: 68, // ブレーキ時の減速度（m/s²、急停止せず滑らかに減速）
+  brakeRecoverAccel: 45, // ブレーキ解除時の再加速度（m/s²）
+
   // --- 称号システム判定しきい値 ---
   titleRules: {
     noDamageMinKm: 100,

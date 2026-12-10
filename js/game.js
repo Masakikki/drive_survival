@@ -198,6 +198,8 @@ export class DriveSurvivalGame {
     this.collisionCount = 0;
     this.stopCount = 0;
     this._enterElapsed = 0;
+    this.isBraking = false;
+    this._brakeSpeedRatio = 1.0;
 
     this.goalReached = false;
     this.lap = 1;
@@ -266,6 +268,8 @@ export class DriveSurvivalGame {
       this.distance,
       this.completedLaps * this.route.goalDisplayKm
     );
+    this.isBraking = false;
+    this._brakeSpeedRatio = 1.0;
     this._advanceToNextLap('lap_start');
     this.state = 'driving';
     this.stopPhase = null;
@@ -280,17 +284,49 @@ export class DriveSurvivalGame {
     const p = this.route.getProgress(this.distance, this.lap);
     this.lastEnteredPrefecture = p.currentCheckpoint?.prefecture || null;
 
+    const unlockLap = this.config.brakeUnlockLap ?? 3;
+    const brakeUnlockedNow = this.lap === unlockLap;
+
     this._events.push({
       type: eventType,
       lap: this.lap,
       completedLaps: this.completedLaps,
       direction: p.direction,
       startCheckpoint: p.currentCheckpoint,
+      brakeUnlockedNow,
     });
+
+    if (brakeUnlockedNow) {
+      this._events.push({
+        type: 'brake_unlock',
+        lap: this.lap,
+      });
+    }
 
     if (p.nextCheckpoint) {
       this._startLegMission(p.currentCheckpoint, p.nextCheckpoint, 0, 1);
     }
+  }
+
+  get isBrakeUnlocked() {
+    return this.lap >= (this.config.brakeUnlockLap ?? 3);
+  }
+
+  get isBrakeActive() {
+    return this.state === 'driving' && this.isBrakeUnlocked && this.isBraking;
+  }
+
+  getBrakeTargetSpeedFactor() {
+    return this.isBrakeActive ? (this.config.brakeSpeedFactor ?? 0.4) : 1.0;
+  }
+
+  setBraking(active) {
+    if (!active || this.state !== 'driving' || !this.isBrakeUnlocked) {
+      this.isBraking = false;
+      return false;
+    }
+    this.isBraking = true;
+    return true;
   }
 
   setPlayerLane(lane) {
@@ -462,6 +498,8 @@ export class DriveSurvivalGame {
     }
 
     target.visited = true;
+    this.isBraking = false;
+    this._brakeSpeedRatio = 1.0;
     this.stoppedFacility = target;
     this.lastRecovery = recovered;
     this.stopCount += 1;
@@ -639,6 +677,11 @@ export class DriveSurvivalGame {
     this._events.length = 0;
     const p = this.route.getProgress(this.distance, this.lap);
     this.lastEnteredPrefecture = p.currentCheckpoint?.prefecture || null;
+    this.isBraking = false;
+    this._brakeSpeedRatio = 1.0;
+    if (safeLap === (this.config.brakeUnlockLap ?? 3)) {
+      this._events.push({ type: 'brake_unlock', lap: this.lap });
+    }
     if (p.nextCheckpoint) {
       this._startLegMission(p.currentCheckpoint, p.nextCheckpoint, 0, 1);
     }
@@ -972,11 +1015,31 @@ export class DriveSurvivalGame {
 
     this.elapsedSec += dt;
 
+    if (this.state !== 'driving' || !this.isBrakeUnlocked) {
+      this.isBraking = false;
+    }
+    const targetBrakeRatio = this.getBrakeTargetSpeedFactor();
+    const baseScroll = Math.max(1, this.config.scrollSpeed || 55);
+    if (this._brakeSpeedRatio > targetBrakeRatio) {
+      const decelRatio = ((this.config.brakeDecel ?? 68) / baseScroll) * dt;
+      this._brakeSpeedRatio = Math.max(
+        targetBrakeRatio,
+        this._brakeSpeedRatio - decelRatio
+      );
+    } else if (this._brakeSpeedRatio < targetBrakeRatio) {
+      const accelRatio =
+        ((this.config.brakeRecoverAccel ?? 45) / baseScroll) * dt;
+      this._brakeSpeedRatio = Math.min(
+        targetBrakeRatio,
+        this._brakeSpeedRatio + accelRatio
+      );
+    }
+
     const dz =
       deltaWorldZ !== null
         ? deltaWorldZ
         : this.state === 'driving'
-          ? this.config.scrollSpeed * dt
+          ? this.config.scrollSpeed * this._brakeSpeedRatio * dt
           : 0;
     if (dz > 0) {
       this.worldZ += dz;
@@ -1014,7 +1077,7 @@ export class DriveSurvivalGame {
     const kmGain =
       deltaWorldZ !== null
         ? worldMetersToDisplayKm(Math.max(0, dz), this.config)
-        : this.config.speedKmPerSec * dt;
+        : worldMetersToDisplayKm(dz, this.config);
     this.distance += kmGain;
 
     if (!this.debugFreezeGauges) {

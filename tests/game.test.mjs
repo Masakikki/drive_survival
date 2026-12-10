@@ -1000,4 +1000,74 @@ test('verifyDebugPin validates configured PIN strictly and safely', () => {
   assert(verifyDebugPin('9876', { debugPin: '' }) === false, 'blank configured PIN denies access');
 });
 
+test('brake is locked on laps 1-2, unlocks on lap 3+, and slows distance/worldZ uniformly', () => {
+  const game = new DriveSurvivalGame(CONFIG, () => 0.5, ROUTE_JAPAN_DATA);
+  game.start();
+  assert(game.lap === 1 && game.isBrakeUnlocked === false, 'lap 1 brake locked');
+  assert(game.setBraking(true) === false && game.isBrakeActive === false, 'cannot brake on lap 1');
+
+  // Complete lap 1 -> continueNextLap() enters lap 2 (still locked)
+  game.update(1, 258 * CONFIG.worldMetersPerDisplayKm);
+  assert(game.state === 'ending', 'lap 1 finished');
+  assert(game.continueNextLap() === true, 'enter lap 2');
+  assert(game.lap === 2 && game.isBrakeUnlocked === false, 'lap 2 brake still locked');
+  assert(game.setBraking(true) === false && game.isBrakeActive === false, 'cannot brake on lap 2');
+
+  // Complete lap 2 -> advances to lap 3 and emits brake_unlock event
+  game.consumeEvents();
+  game.update(0.1, 258 * CONFIG.worldMetersPerDisplayKm);
+  assert(game.lap === 3 && game.isBrakeUnlocked === true, 'lap 3 unlocks brake');
+  const events = game.consumeEvents();
+  assert(
+    events.some((e) => e.type === 'brake_unlock' && e.lap === 3),
+    'brake_unlock event emitted upon entering lap 3'
+  );
+
+  // Hold brake on lap 3: smooth deceleration to brakeSpeedFactor, worldZ and distance scale uniformly
+  assert(game.setBraking(true) === true && game.isBrakeActive === true, 'brake engages on lap 3');
+  for (let i = 0; i < 40; i++) {
+    game.update(0.05);
+  }
+  const distBefore = game.distance;
+  const worldBefore = game.worldZ;
+  game.update(1.0);
+  const deltaDist = game.distance - distBefore;
+  const deltaWorld = game.worldZ - worldBefore;
+  const expectedWorld = CONFIG.scrollSpeed * CONFIG.brakeSpeedFactor * 1.0;
+  assertClose(deltaWorld, expectedWorld, 0.25, 'braking reduces world scroll speed to brakeSpeedFactor');
+  assertClose(
+    deltaDist,
+    worldMetersToDisplayKm(deltaWorld, CONFIG),
+    1e-6,
+    'distance increment stays locked to unified worldMetersToDisplayKm scale while braking'
+  );
+  assert(
+    CONFIG.scrollSpeed * CONFIG.brakeSpeedFactor < CONFIG.trafficSpeed * CONFIG.trafficSpeedMinFactor,
+    'max braking speed is slower than slowest traffic car so player can open space'
+  );
+
+  // Release brake -> smoothly recovers to 1.0x speed
+  assert(game.setBraking(false) === false && game.isBrakeActive === false, 'releasing brake clears active flag');
+  for (let i = 0; i < 40; i++) {
+    game.update(0.05);
+  }
+  const distRecBefore = game.distance;
+  const worldRecBefore = game.worldZ;
+  game.update(1.0);
+  assertClose(game.worldZ - worldRecBefore, CONFIG.scrollSpeed, 0.25, 'speed recovers cleanly after release');
+  assertClose(
+    game.distance - distRecBefore,
+    worldMetersToDisplayKm(CONFIG.scrollSpeed, CONFIG),
+    1e-4,
+    'distance speed recovers to 1.0x after release'
+  );
+
+  // Still unlocked on lap 4+, and cleared by debugStartAtLap / tryStop / reset
+  game.debugStartAtLap(4);
+  assert(game.lap === 4 && game.isBrakeUnlocked === true, 'brake remains unlocked on lap 4+');
+  assert(game.setBraking(true) === true, 'brake engages on lap 4');
+  game.reset('driving');
+  assert(game.lap === 1 && game.isBrakeUnlocked === false && game.isBraking === false, 'reset restores lock and clears braking');
+});
+
 print(`All ${passed} tests passed!`);

@@ -23,6 +23,7 @@ export class SoundEngine {
     this._resumePromise = null;
 
     this._lastWarnAt = 0;
+    this._lastBrakeSfxAt = 0;
     this.muted = this._loadMuted();
 
     if (typeof document !== 'undefined') {
@@ -354,6 +355,17 @@ export class SoundEngine {
    */
   playLaneChange() {
     this._playTone(280, 440, 0.08, 'triangle', 0.18);
+  }
+
+  /**
+   * ブレーキ踏み始めの軽い減速フィードバック音
+   */
+  playBrakeStart() {
+    const nowMs =
+      typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs - this._lastBrakeSfxAt < 220) return;
+    this._lastBrakeSfxAt = nowMs;
+    this._playTone(210, 125, 0.09, 'triangle', 0.07);
   }
 
   /**

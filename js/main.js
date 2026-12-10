@@ -279,6 +279,8 @@ const domCache = {
   stopDisabled: null,
   stopReady: null,
   stopText: '',
+  brakeUnlocked: null,
+  brakeActive: null,
   titleShown: null,
   endingShown: false,
   gameoverShown: false,
@@ -299,6 +301,8 @@ const elFacilityRecover = $('facilityRecover');
 const elFacilityCountdown = $('facilityCountdown');
 const elFacilityBar = $('facilityProgressBar');
 const elStopBtn = $('stopBtn');
+const elControls = document.querySelector('.controls');
+const elBrakeBtn = $('brakeBtn');
 const elTitleOverlay = $('titleOverlay');
 const elTitleBestBox = $('titleBestBox');
 const elTitleBestDistance = $('titleBestDistance');
@@ -362,6 +366,8 @@ function renderHUD() {
   } else if (game.state === 'gameover') {
     statusClass = 'status-pill gameover';
     statusText = 'GAME OVER';
+  } else if (game.isBrakeActive) {
+    statusText = '減速中';
   } else if (scene.blockedByTraffic) {
     statusText = '減速追従中';
   }
@@ -704,6 +710,7 @@ function renderHUD() {
     domCache.gameoverShown = false;
     elGameoverBox.classList.add('hidden');
   }
+  renderBrakeButton();
 }
 
 function setStopButton(disabled, ready, text) {
@@ -718,6 +725,22 @@ function setStopButton(disabled, ready, text) {
   if (domCache.stopText !== text) {
     domCache.stopText = text;
     elStopBtn.textContent = text;
+  }
+}
+
+function renderBrakeButton() {
+  if (!elBrakeBtn) return;
+  const unlocked = game.isBrakeUnlocked;
+  if (domCache.brakeUnlocked !== unlocked) {
+    domCache.brakeUnlocked = unlocked;
+    elBrakeBtn.classList.toggle('hidden', !unlocked);
+    elControls?.classList.toggle('has-brake', unlocked);
+  }
+  const active = game.isBrakeActive;
+  if (domCache.brakeActive !== active) {
+    domCache.brakeActive = active;
+    elBrakeBtn.classList.toggle('active', active);
+    elBrakeBtn.textContent = active ? '🛑 減速中' : '🛑 減速';
   }
 }
 
@@ -759,7 +782,9 @@ function processRouteEvents() {
         `🔄 ${ev.lap}周目スタート！${ev.direction === 'reverse' ? '札幌→鹿児島（逆走）' : '鹿児島→札幌'}`,
         3200
       );
-      showToast(`🔥 難度UP（ゲージ+${ratePct}%・交通量増）＆補給 -${CONFIG.lapStartGaugeRecover}%`, 2700);
+      if (!ev.brakeUnlockedNow) {
+        showToast(`🔥 難度UP（ゲージ+${ratePct}%・交通量増）＆補給 -${CONFIG.lapStartGaugeRecover}%`, 2700);
+      }
     } else if (ev.type === 'lap_complete') {
       const ratePct = Math.round((game.getEffectiveGaugeRateMultiplier() / (CONFIG.gaugeRateMultiplier || 1) - 1) * 100);
       sound.playGoalFanfare();
@@ -767,7 +792,11 @@ function processRouteEvents() {
         `🏆 ${ev.completedLaps}周完走！${ev.lap}周目（${ev.direction === 'reverse' ? '札幌→鹿児島' : '鹿児島→札幌'}）へ！`,
         3400
       );
-      showToast(`🔥 難度UP（ゲージ+${ratePct}%・交通量増）＆補給 -${CONFIG.lapStartGaugeRecover}%`, 2700);
+      if (!ev.brakeUnlockedNow) {
+        showToast(`🔥 難度UP（ゲージ+${ratePct}%・交通量増）＆補給 -${CONFIG.lapStartGaugeRecover}%`, 2700);
+      }
+    } else if (ev.type === 'brake_unlock') {
+      showToast('🛑 3周目からブレーキ（減速）が使えるようになった！（ボタン／↓・Sキー）', 3400);
     } else if (ev.type === 'goal_reach') {
       sound.playGoalFanfare();
       showRouteNotice(`🎉 ${ev.checkpoint.city}ゴール！日本縦断制覇！`, 4200);
@@ -790,6 +819,7 @@ function startRun() {
   $('collectionModal')?.classList.add('hidden');
   $('routeNotice')?.classList.add('hidden');
   game.start();
+  game.setBraking(false);
   scene.reset();
   const hint = $('tapHint');
   if (hint) {
@@ -807,6 +837,7 @@ function handleContinueEndless() {
   lastChimedFacilityId = null;
   $('collectionModal')?.classList.add('hidden');
   if (game.continueNextLap()) {
+    game.setBraking(false);
     scene.prepareNextLap();
     processRouteEvents();
     renderHUD();
@@ -854,6 +885,32 @@ function bindHoldSteer(el, dir) {
 
 bindHoldSteer($('leftBtn'), -1);
 bindHoldSteer($('rightBtn'), 1);
+
+if (elBrakeBtn) {
+  const startBrake = (e) => {
+    e.preventDefault();
+    hideHint();
+    if (game.setBraking(true)) {
+      sound.playBrakeStart();
+    }
+    renderBrakeButton();
+  };
+  const stopBrake = () => {
+    game.setBraking(false);
+    renderBrakeButton();
+  };
+  elBrakeBtn.addEventListener('pointerdown', startBrake);
+  for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) {
+    elBrakeBtn.addEventListener(ev, stopBrake);
+  }
+}
+
+window.addEventListener('blur', () => {
+  game.setBraking(false);
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) game.setBraking(false);
+});
 
 $('muteBtn').addEventListener('click', () => {
   sound.toggleMute();
@@ -954,6 +1011,15 @@ window.addEventListener('keydown', (e) => {
       if (scene.playerLane !== prev) sound.playLaneChange();
       game.setPlayerLane(scene.playerLane);
     }
+  } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+    if (game.isBrakeUnlocked && game.state === 'driving') {
+      e.preventDefault();
+      hideHint();
+      if (!e.repeat && game.setBraking(true)) {
+        sound.playBrakeStart();
+      }
+      renderBrakeButton();
+    }
   } else if (e.key === ' ' || e.key === 'Enter') {
     if (game.state === 'title') {
       e.preventDefault();
@@ -979,6 +1045,10 @@ window.addEventListener('keyup', (e) => {
     scene.steerDir === 1
   ) {
     scene.setHoldSteer(0, game.state);
+  }
+  if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+    game.setBraking(false);
+    renderBrakeButton();
   }
 });
 

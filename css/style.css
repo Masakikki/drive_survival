@@ -1056,6 +1056,42 @@ body {
   cursor: default;
 }
 
+.brake-btn {
+  flex: 1.05;
+  background: #2c1e24;
+  border-color: rgba(239, 71, 111, 0.52);
+  color: #ffd0da;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.brake-btn.active {
+  background: linear-gradient(135deg, #ef476f, #e63946);
+  border-color: #ffb3c1;
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(239, 71, 111, 0.55);
+  transform: scale(0.96);
+}
+
+.controls.has-brake {
+  gap: 6px;
+}
+
+.controls.has-brake .steer-btn {
+  flex: 1;
+  font-size: 15px;
+}
+
+.controls.has-brake .stop-btn {
+  flex: 1.25;
+  font-size: 13px;
+}
+
+.controls.has-brake .brake-btn {
+  flex: 1.05;
+  font-size: 13px;
+}
+
 .hidden {
   display: none !important;
 }

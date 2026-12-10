@@ -375,14 +375,17 @@ body {
   left: 50%;
   bottom: 14px;
   transform: translateX(-50%);
+  max-width: calc(100% - 16px);
+  width: max-content;
   background: rgba(15, 22, 30, 0.92);
   border: 1px solid rgba(255, 255, 255, 0.2);
   color: #fff;
   padding: 6px 12px;
-  border-radius: 999px;
+  border-radius: 12px;
   font-size: 12px;
   font-weight: 700;
-  white-space: nowrap;
+  line-height: 1.35;
+  text-align: center;
   pointer-events: none;
   z-index: 5;
 }

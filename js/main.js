@@ -796,7 +796,7 @@ function processRouteEvents() {
         showToast(`🔥 難度UP（ゲージ+${ratePct}%・交通量増）＆補給 -${CONFIG.lapStartGaugeRecover}%`, 2700);
       }
     } else if (ev.type === 'brake_unlock') {
-      showToast('🛑 3周目からブレーキ（減速）が使えるようになった！（ボタン／↓・Sキー）', 3400);
+      showToast('🛑 3周目解放！ブレーキ（減速）が使えるようになった！', 3400);
     } else if (ev.type === 'goal_reach') {
       sound.playGoalFanfare();
       showRouteNotice(`🎉 ${ev.checkpoint.city}ゴール！日本縦断制覇！`, 4200);

@@ -57,6 +57,33 @@
       <div class="toast hidden" id="feedbackToast"></div>
       <div class="perf-badge hidden" id="perfBadge"></div>
 
+      <!-- 開発者デバッグモード (?debug=1 時のみ表示) -->
+      <button id="devToggleBtn" type="button" class="dev-toggle-btn hidden">🛠 DEV</button>
+      <div id="devPanel" class="dev-panel hidden">
+        <div class="dev-head">
+          <span class="dev-warn">🛠 DEV MODE（記録は保存されません）</span>
+          <button id="devCloseBtn" type="button" class="dev-close-btn">✕</button>
+        </div>
+        <div id="devStatusText" class="dev-status">--</div>
+        <div class="dev-grid">
+          <button id="devNextCpBtn" type="button" class="dev-btn">次CPへ</button>
+          <button id="devFerryBtn" type="button" class="dev-btn">フェリー前</button>
+          <button id="devGoalBtn" type="button" class="dev-btn">ゴール直前</button>
+          <button id="devLap1Btn" type="button" class="dev-btn">1周目開始</button>
+          <button id="devLap2Btn" type="button" class="dev-btn">2周目(逆)</button>
+          <button id="devLap3Btn" type="button" class="dev-btn">3周目(順)</button>
+          <button id="devGauge0Btn" type="button" class="dev-btn">ゲージ 0%</button>
+          <button id="devGauge50Btn" type="button" class="dev-btn">ゲージ 50%</button>
+          <button id="devGauge85Btn" type="button" class="dev-btn">ゲージ 85%</button>
+        </div>
+        <div class="dev-grid two">
+          <button id="devFreezeBtn" type="button" class="dev-btn">⏸ ゲージ固定: OFF</button>
+          <button id="devNoDeadBtn" type="button" class="dev-btn">🛡 死亡無効: OFF</button>
+          <button id="devUnlockAllMbBtn" type="button" class="dev-btn">🍱 名物全解放(60)</button>
+          <button id="devResetMbBtn" type="button" class="dev-btn danger">🗑 名物リセット</button>
+        </div>
+      </div>
+
       <!-- 初期操作ヒント（ゲーム開始後に表示） -->
       <div class="tap-hint hidden" id="tapHint">画面左右タップ または ◀ ▶ で車線変更</div>
 
@@ -67,7 +94,7 @@
           <h2 class="title-logo">がまんドライブ</h2>
           <p class="title-desc">
             4つの限界ゲージを管理して鹿児島→札幌を縦断せよ！<br />
-            右車線からSA・PAに停車でご当地名物も収集
+            左車線からSA・PAに停車でご当地名物も収集
           </p>
           <div class="route-load-status" id="routeLoadStatus"></div>
           <div class="title-best hidden" id="titleBestBox">

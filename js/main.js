@@ -33,7 +33,24 @@ function loadBest() {
   }
 }
 
+const urlParams = new URLSearchParams(location.search);
+const showPerf = urlParams.get('perf') === '1';
+const isDebugMode = urlParams.get('debug') === '1';
+
+// iOS Safari 等で下部ボタンが見切れないよう実ビューポート高さを --app-h へ同期
+function syncViewportHeight() {
+  const h = window.visualViewport?.height || window.innerHeight;
+  if (h > 0) {
+    document.documentElement.style.setProperty('--app-h', `${Math.round(h)}px`);
+  }
+}
+syncViewportHeight();
+window.addEventListener('resize', syncViewportHeight);
+window.visualViewport?.addEventListener('resize', syncViewportHeight);
+window.visualViewport?.addEventListener('scroll', syncViewportHeight);
+
 function saveBest(km) {
+  if (isDebugMode) return;
   try {
     localStorage.setItem(CONFIG.storageBestKey, km.toFixed(1));
   } catch {
@@ -51,6 +68,7 @@ function loadNumberStorage(key, fallback = 0) {
 }
 
 function saveNumberStorage(key, val, decimals = 1) {
+  if (isDebugMode) return;
   try {
     localStorage.setItem(key, Number(val).toFixed(decimals));
   } catch {
@@ -75,6 +93,7 @@ function loadSavedMeibutsuKeys() {
 }
 
 function saveMeibutsuKeys(keySet) {
+  if (isDebugMode) return;
   try {
     localStorage.setItem(
       CONFIG.storageMeibutsuKey,
@@ -480,12 +499,12 @@ function renderHUD() {
       elFacilityTag.textContent = activeFac.short;
       elFacilityTag.style.background = activeFac.color;
     }
-    const title = `${activeFac.name} — 右車線から入れます`;
+    const title = `${activeFac.name} — 左車線から入れます`;
     if (domCache.facilityTitle !== title) {
       domCache.facilityTitle = title;
       elFacilityTitle.textContent = title;
     }
-    const rec = `▶ 右車線へ移動で停車OK（${formatRecoverSummary(activeFac)}）${meibutsuTagForFac(activeFac)}`;
+    const rec = `◀ 左車線へ移動で停車OK（${formatRecoverSummary(activeFac)}）${meibutsuTagForFac(activeFac)}`;
     if (domCache.facilityRecover !== rec) {
       domCache.facilityRecover = rec;
       elFacilityRecover.textContent = rec;
@@ -503,7 +522,7 @@ function renderHUD() {
       elFacilityBar.style.width = pct;
     }
 
-    setStopButton(true, false, '右車線から入れます');
+    setStopButton(true, false, '左車線から入れます');
   } else if (approachingFac) {
     if (domCache.bannerMode !== 'approaching') {
       domCache.bannerMode = 'approaching';
@@ -519,7 +538,7 @@ function renderHUD() {
       domCache.facilityTitle = title;
       elFacilityTitle.textContent = title;
     }
-    const rec = `右車線で入店可（${formatRecoverSummary(approachingFac)}）${meibutsuTagForFac(approachingFac)}`;
+    const rec = `左車線で入店可（${formatRecoverSummary(approachingFac)}）${meibutsuTagForFac(approachingFac)}`;
     if (domCache.facilityRecover !== rec) {
       domCache.facilityRecover = rec;
       elFacilityRecover.textContent = rec;
@@ -897,7 +916,7 @@ document.addEventListener(
       target instanceof Element &&
       Boolean(
         target.closest(
-          'a, .collection-list, .gameover-card, .title-card-gate, #muteBtn, #stopBtn'
+          'a, .collection-list, .gameover-card, .title-card-gate, #muteBtn, #stopBtn, #devPanel, #devToggleBtn'
         )
       );
     if (!keepDefaultClick && now - lastTouchEndAt < 350) {
@@ -966,9 +985,112 @@ const ro = new ResizeObserver((entries) => {
 });
 ro.observe(container);
 
-const showPerf = new URLSearchParams(location.search).get('perf') === '1';
 const perfBadge = $('perfBadge');
 if (showPerf && perfBadge) perfBadge.classList.remove('hidden');
+
+const elDevToggle = $('devToggleBtn');
+const elDevPanel = $('devPanel');
+const elDevStatusText = $('devStatusText');
+let currentFps = 0;
+
+if (isDebugMode && elDevToggle && elDevPanel) {
+  elDevToggle.classList.remove('hidden');
+
+  const afterDebugAction = (resetSceneTraffic = false) => {
+    sound.prepareForRun();
+    endingRenderedThisRun = false;
+    resultRenderedThisRun = false;
+    if (resetSceneTraffic) scene.prepareNextLap();
+    processRouteEvents();
+    renderHUD();
+  };
+
+  const syncDevToggles = () => {
+    const fBtn = $('devFreezeBtn');
+    const nBtn = $('devNoDeadBtn');
+    if (fBtn) {
+      fBtn.textContent = `⏸ ゲージ固定: ${game.debugFreezeGauges ? 'ON' : 'OFF'}`;
+      fBtn.classList.toggle('active', game.debugFreezeGauges);
+    }
+    if (nBtn) {
+      nBtn.textContent = `🛡 死亡無効: ${game.debugNoGameOver ? 'ON' : 'OFF'}`;
+      nBtn.classList.toggle('active', game.debugNoGameOver);
+    }
+  };
+
+  elDevToggle.addEventListener('click', () => {
+    elDevPanel.classList.toggle('hidden');
+  });
+  $('devCloseBtn')?.addEventListener('click', () => {
+    elDevPanel.classList.add('hidden');
+  });
+
+  $('devNextCpBtn')?.addEventListener('click', () => {
+    game.debugJumpToNextCheckpoint();
+    afterDebugAction(false);
+  });
+  $('devFerryBtn')?.addEventListener('click', () => {
+    game.debugJumpBeforeFerry();
+    afterDebugAction(false);
+  });
+  $('devGoalBtn')?.addEventListener('click', () => {
+    game.debugJumpBeforeGoal(1.5);
+    afterDebugAction(false);
+  });
+  $('devLap1Btn')?.addEventListener('click', () => {
+    game.debugStartAtLap(1);
+    scene.reset();
+    afterDebugAction(true);
+  });
+  $('devLap2Btn')?.addEventListener('click', () => {
+    game.debugStartAtLap(2);
+    afterDebugAction(true);
+  });
+  $('devLap3Btn')?.addEventListener('click', () => {
+    game.debugStartAtLap(3);
+    afterDebugAction(true);
+  });
+
+  $('devGauge0Btn')?.addEventListener('click', () => {
+    game.debugSetGauges(0);
+    renderHUD();
+  });
+  $('devGauge50Btn')?.addEventListener('click', () => {
+    game.debugSetGauges(50);
+    renderHUD();
+  });
+  $('devGauge85Btn')?.addEventListener('click', () => {
+    game.debugSetGauges(85);
+    renderHUD();
+  });
+
+  $('devFreezeBtn')?.addEventListener('click', () => {
+    game.debugFreezeGauges = !game.debugFreezeGauges;
+    syncDevToggles();
+  });
+  $('devNoDeadBtn')?.addEventListener('click', () => {
+    game.debugNoGameOver = !game.debugNoGameOver;
+    syncDevToggles();
+  });
+
+  $('devUnlockAllMbBtn')?.addEventListener('click', () => {
+    const entries = game.route?.getAllMeibutsuEntries() || [];
+    for (const entry of entries) savedMeibutsuKeys.add(entry.id);
+    syncCollectionCounts();
+    if (!$('collectionModal')?.classList.contains('hidden')) renderCollectionModal();
+    showToast(`🛠 [DEV] 名物${entries.length}種を解放（未保存）`, 1800);
+  });
+  $('devResetMbBtn')?.addEventListener('click', () => {
+    savedMeibutsuKeys.clear();
+    game.collectedMeibutsu.length = 0;
+    syncCollectionCounts();
+    if (!$('collectionModal')?.classList.contains('hidden')) renderCollectionModal();
+    renderHUD();
+    showToast('🛠 [DEV] 名物収集をリセット（未保存）', 1800);
+  });
+
+  syncDevToggles();
+}
 
 let perfFrames = 0;
 let perfAccumMs = 0;
@@ -1008,15 +1130,24 @@ function loop(now) {
   scene.renderFrame(dt, game, rawMs);
   renderHUD();
 
-  if (showPerf && perfBadge) {
+  if (showPerf || isDebugMode) {
     perfFrames += 1;
     perfAccumMs += rawMs;
     if (now - perfLastUpdate >= 250) {
       const avgMs = perfAccumMs / Math.max(1, perfFrames);
-      const fps = 1000 / Math.max(0.001, avgMs);
+      currentFps = 1000 / Math.max(0.001, avgMs);
       const info = scene.renderer.info;
       const dpr = scene.renderer.getPixelRatio();
-      perfBadge.textContent = `${fps.toFixed(0)}fps | ${avgMs.toFixed(1)}ms | calls:${info.render.calls} | tris:${info.render.triangles} | geos:${info.memory.geometries} | dpr:${dpr.toFixed(2)}`;
+      if (showPerf && perfBadge) {
+        perfBadge.textContent = `${currentFps.toFixed(0)}fps | ${avgMs.toFixed(1)}ms | calls:${info.render.calls} | tris:${info.render.triangles} | geos:${info.memory.geometries} | dpr:${dpr.toFixed(2)}`;
+      }
+      if (isDebugMode && elDevStatusText) {
+        const rp = game.routeProgress;
+        const cpLabel = rp
+          ? `${rp.currentCheckpoint.city}→${rp.nextCheckpoint?.city || 'ゴール'}`
+          : '-';
+        elDevStatusText.textContent = `${currentFps.toFixed(0)}fps | calls:${info.render.calls} | ${game.distance.toFixed(1)}km | ${game.lap}周(${rp?.direction || '-'}) | ${cpLabel} | ${game.state}`;
+      }
       perfFrames = 0;
       perfAccumMs = 0;
       perfLastUpdate = now;

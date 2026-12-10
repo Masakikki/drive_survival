@@ -152,6 +152,8 @@ export class DriveSurvivalGame {
     this._visibleFacilities = [];
     this._events = [];
     this._collectedMeibutsuKeys = new Set();
+    this.debugFreezeGauges = false;
+    this.debugNoGameOver = false;
     this.reset('title');
   }
 
@@ -372,7 +374,7 @@ export class DriveSurvivalGame {
   }
 
   get isInFacilityLane() {
-    return Math.round(this.playerLane) === 1;
+    return Math.round(this.playerLane) === (this.config.facilitySide ?? -1);
   }
 
   get facility() {
@@ -516,7 +518,7 @@ export class DriveSurvivalGame {
     this.exitTimer = 0;
     this.stopTargetWorldZ = null;
     this.stoppedFacility = null;
-    this.playerLane = 1;
+    this.playerLane = this.config.facilitySide ?? -1;
     this.state = 'driving';
   }
 
@@ -527,9 +529,13 @@ export class DriveSurvivalGame {
     if (this.activeMission?.type === 'no_collision' && this.activeMission.status === 'active') {
       this.activeMission.status = 'failed';
     }
+    if (this.debugFreezeGauges) return;
     for (const key of Object.keys(this.gauges)) {
+      const cap = this.debugNoGameOver
+        ? this.config.gaugeMax - 1
+        : this.config.gaugeMax;
       this.gauges[key] = Math.min(
-        this.config.gaugeMax,
+        cap,
         this.gauges[key] + this.config.collisionGaugePenalty
       );
       if (this.gauges[key] >= this.config.warnThreshold) {
@@ -538,11 +544,105 @@ export class DriveSurvivalGame {
           this.activeMission.status = 'failed';
         }
       }
-      if (this.gauges[key] >= this.config.gaugeMax && this.state !== 'gameover') {
+      if (
+        !this.debugNoGameOver &&
+        this.gauges[key] >= this.config.gaugeMax &&
+        this.state !== 'gameover'
+      ) {
         this.state = 'gameover';
         this.gameOverKey = key;
       }
     }
+  }
+
+  // --- 開発者デバッグモード（?debug=1 時のみUIから呼び出す） ---
+
+  debugSetGauges(value) {
+    const clamped = Math.max(
+      0,
+      Math.min(this.config.gaugeMax - 1, Number(value) || 0)
+    );
+    for (const key of Object.keys(this.gauges)) {
+      this.gauges[key] = clamped;
+    }
+  }
+
+  debugJumpToNextCheckpoint() {
+    if (!this.route) return false;
+    if (this.state === 'title' || this.state === 'gameover') {
+      this.start();
+    } else if (this.state === 'ending') {
+      this.continueNextLap();
+    } else if (this.state === 'stopped') {
+      this.completeFacilityExit();
+    }
+    const p = this.route.getProgress(this.distance, this.lap);
+    if (!p.nextCheckpoint) return false;
+    const lapBase = (this.lap - 1) * this.route.goalDisplayKm;
+    this.distance = lapBase + p.nextCheckpoint.lapDisplayKm + 0.05;
+    this._updateRouteProgress();
+    return true;
+  }
+
+  debugJumpBeforeGoal(offsetKm = 1.5) {
+    if (!this.route) return false;
+    if (this.state === 'title' || this.state === 'gameover') {
+      this.start();
+    } else if (this.state === 'ending') {
+      this.continueNextLap();
+    } else if (this.state === 'stopped') {
+      this.completeFacilityExit();
+    }
+    const lapBase = (this.lap - 1) * this.route.goalDisplayKm;
+    const target = lapBase + Math.max(0, this.route.goalDisplayKm - offsetKm);
+    this.distance = Math.max(this.distance, target);
+    this._updateRouteProgress();
+    return true;
+  }
+
+  debugJumpBeforeFerry(offsetKm = 0.8) {
+    if (!this.route) return false;
+    if (this.state === 'title' || this.state === 'gameover') {
+      this.start();
+    } else if (this.state === 'ending') {
+      this.continueNextLap();
+    } else if (this.state === 'stopped') {
+      this.completeFacilityExit();
+    }
+    const lapCps = this.route.getLapCheckpoints(this.lap);
+    const dir = this.route.getDirectionForLap(this.lap);
+    const ferryCp =
+      dir === 'forward'
+        ? lapCps.find((_, idx) => lapCps[idx + 1]?.ferryFromPrevious)
+        : lapCps.find((cp) => cp.ferryFromPrevious);
+    if (!ferryCp) return false;
+    const lapBase = (this.lap - 1) * this.route.goalDisplayKm;
+    this.distance = lapBase + Math.max(0, ferryCp.lapDisplayKm - offsetKm);
+    this.currentCheckpointIndex = 0;
+    this._lastLandmarkApproachIndex = 0;
+    this.inFerrySection = false;
+    this._updateRouteProgress();
+    return true;
+  }
+
+  debugStartAtLap(targetLap = 1) {
+    const safeLap = Math.max(1, Math.floor(Number(targetLap) || 1));
+    this.start();
+    if (!this.route || safeLap === 1) return true;
+    this.lap = safeLap;
+    this.completedLaps = safeLap - 1;
+    this.goalReached = true;
+    this.distance = (safeLap - 1) * this.route.goalDisplayKm;
+    this.currentCheckpointIndex = 0;
+    this._lastLandmarkApproachIndex = 0;
+    this.inFerrySection = false;
+    this._events.length = 0;
+    const p = this.route.getProgress(this.distance, this.lap);
+    this.lastEnteredPrefecture = p.currentCheckpoint?.prefecture || null;
+    if (p.nextCheckpoint) {
+      this._startLegMission(p.currentCheckpoint, p.nextCheckpoint, 0, 1);
+    }
+    return true;
   }
 
   get routeProgress() {
@@ -917,22 +1017,28 @@ export class DriveSurvivalGame {
         : this.config.speedKmPerSec * dt;
     this.distance += kmGain;
 
-    const effectiveMult = this.getEffectiveGaugeRateMultiplier();
-    const ramp = 1 + this.distance * this.config.rampPerKm;
-    for (const key of Object.keys(this.gauges)) {
-      this.gauges[key] +=
-        this.config.gaugeRates[key] * effectiveMult * ramp * dt;
-      if (this.gauges[key] >= this.config.warnThreshold) {
-        this._legEnteredDanger = true;
-        if (this.activeMission?.type === 'no_danger' && this.activeMission.status === 'active') {
-          this.activeMission.status = 'failed';
+    if (!this.debugFreezeGauges) {
+      const effectiveMult = this.getEffectiveGaugeRateMultiplier();
+      const ramp = 1 + this.distance * this.config.rampPerKm;
+      for (const key of Object.keys(this.gauges)) {
+        this.gauges[key] +=
+          this.config.gaugeRates[key] * effectiveMult * ramp * dt;
+        if (this.gauges[key] >= this.config.warnThreshold) {
+          this._legEnteredDanger = true;
+          if (this.activeMission?.type === 'no_danger' && this.activeMission.status === 'active') {
+            this.activeMission.status = 'failed';
+          }
         }
-      }
-      if (this.gauges[key] >= this.config.gaugeMax) {
-        this.gauges[key] = this.config.gaugeMax;
-        this.state = 'gameover';
-        this.gameOverKey = key;
-        break;
+        if (this.gauges[key] >= this.config.gaugeMax) {
+          if (this.debugNoGameOver) {
+            this.gauges[key] = this.config.gaugeMax - 1;
+          } else {
+            this.gauges[key] = this.config.gaugeMax;
+            this.state = 'gameover';
+            this.gameOverKey = key;
+            break;
+          }
+        }
       }
     }
 

@@ -449,15 +449,15 @@ export class ThreeDriveScene {
   }
 
   _buildRouteSigns() {
-    this.distanceSign = createRouteSignAssembly(this.assets);
+    this.distanceSign = createRouteSignAssembly(this.assets, this.config);
     this.distanceSign.group.visible = false;
     this.scene.add(this.distanceSign.group);
 
-    this.borderSign = createRouteSignAssembly(this.assets);
+    this.borderSign = createRouteSignAssembly(this.assets, this.config);
     this.borderSign.group.visible = false;
     this.scene.add(this.borderSign.group);
 
-    this.landmarkSign = createRouteSignAssembly(this.assets);
+    this.landmarkSign = createRouteSignAssembly(this.assets, this.config);
     this.landmarkSign.group.visible = false;
     this.scene.add(this.landmarkSign.group);
   }
@@ -615,15 +615,17 @@ export class ThreeDriveScene {
 
   _facilityApproachLaneX() {
     const c = this.config;
+    const side = c.facilitySide ?? -1;
     const roadHalf = (c.laneWidth * 3) / 2 + c.roadShoulderWidth;
-    return (roadHalf + 2.4) / c.laneWidth;
+    return (side * (roadHalf + 2.4)) / c.laneWidth;
   }
 
   _facilityParkLaneX(facility) {
     const c = this.config;
+    const side = c.facilitySide ?? -1;
     const roadHalf = (c.laneWidth * 3) / 2 + c.roadShoulderWidth;
     const parkOffset = facility?.parkOffsetX ?? 4.8;
-    return (roadHalf + parkOffset) / c.laneWidth;
+    return (side * (roadHalf + parkOffset)) / c.laneWidth;
   }
 
   stepMotion(dt, game) {
@@ -781,8 +783,9 @@ export class ThreeDriveScene {
         targetLaneX = parkLaneX;
         latRate = 14.0;
       } else if (game.stopPhase === 'exiting') {
-        this.playerLane = 1;
-        targetLaneX = 1;
+        const facLane = c.facilitySide ?? -1;
+        this.playerLane = facLane;
+        targetLaneX = facLane;
         latRate = 5.5;
       }
     }
@@ -873,7 +876,10 @@ export class ThreeDriveScene {
     this.roadTexture.offset.y = (d / c.roadTileLength) % 1;
     this.grassTexture.offset.y = (d / 48.5714) % 1;
 
-    // 2. 施設建物・予告看板配置
+    const facSide = c.facilitySide ?? -1;
+    const lmSide = c.landmarkSide ?? 1;
+
+    // 2. 施設建物・予告看板配置（施設＝左側）
     const visibleFacs = game.visibleFacilities;
     for (const node of this.facilityNodes.values()) {
       node.complex.visible = false;
@@ -886,7 +892,11 @@ export class ThreeDriveScene {
 
       const rel = fac.worldZ - d;
       if (rel > c.facilityCullDist && rel < c.roadFarZ + 20) {
-        node.complex.position.set(this.roadCenterAtRel(rel) + roadHalf, 0, -rel);
+        node.complex.position.set(
+          this.roadCenterAtRel(rel) + facSide * roadHalf,
+          0,
+          -rel
+        );
         node.complex.rotation.y = curveHeadingAt(fac.worldZ, c);
         node.complex.visible = true;
       }
@@ -895,7 +905,7 @@ export class ThreeDriveScene {
       const signRel = signWorldZ - d;
       if (signRel > -12 && signRel < c.roadFarZ) {
         node.advanceSign.position.set(
-          this.roadCenterAtRel(signRel) + roadHalf,
+          this.roadCenterAtRel(signRel) + facSide * roadHalf,
           0,
           -signRel
         );
@@ -915,7 +925,7 @@ export class ThreeDriveScene {
         if (rel < -24) rel += item.cycle;
         const wz = d + rel;
         let clear = rel > -12 && rel < c.roadFarZ;
-        if (clear && item.side === 1) {
+        if (clear && item.side === facSide) {
           for (let f = 0; f < visibleFacs.length; f++) {
             if (Math.abs(wz - visibleFacs[f].worldZ) < c.roadsideFacilityClearance) {
               clear = false;
@@ -981,12 +991,13 @@ export class ThreeDriveScene {
         if (entry && rel > -30 && rel < c.roadFarZ + 25) {
           const wz = d + rel;
           entry.mesh.position.set(
-            this.roadCenterAtRel(rel) - (roadHalf + entry.lateralOffset),
+            this.roadCenterAtRel(rel) + lmSide * (roadHalf + entry.lateralOffset),
             0,
             -rel
           );
           entry.mesh.rotation.y =
-            curveHeadingAt(wz, c) + (entry.isFarMount ? 0.08 : Math.PI * 0.14);
+            curveHeadingAt(wz, c) -
+            lmSide * (entry.isFarMount ? 0.08 : Math.PI * 0.14);
           entry.mesh.visible = true;
           visLandmarks.push(rel);
         }
@@ -1037,7 +1048,7 @@ export class ThreeDriveScene {
           );
         }
         this.borderSign.group.position.set(
-          this.roadCenterAtRel(cpRel) - roadHalf,
+          this.roadCenterAtRel(cpRel) + lmSide * roadHalf,
           0,
           -cpRel
         );
@@ -1064,7 +1075,7 @@ export class ThreeDriveScene {
           );
         }
         this.landmarkSign.group.position.set(
-          this.roadCenterAtRel(lmSignRel) - roadHalf,
+          this.roadCenterAtRel(lmSignRel) + lmSide * roadHalf,
           0,
           -lmSignRel
         );
@@ -1120,7 +1131,7 @@ export class ThreeDriveScene {
           );
         }
         this.distanceSign.group.position.set(
-          this.roadCenterAtRel(distSignRel) - roadHalf,
+          this.roadCenterAtRel(distSignRel) + lmSide * roadHalf,
           0,
           -distSignRel
         );
@@ -1146,14 +1157,14 @@ export class ThreeDriveScene {
         if (rel < -28) rel += b.cycle;
         const wz = d + rel;
         let clear = rel > -22 && rel < c.roadFarZ + 10;
-        if (clear && b.side === 1) {
+        if (clear && b.side === facSide) {
           for (let f = 0; f < visibleFacs.length; f++) {
             if (Math.abs(wz - visibleFacs[f].worldZ) < c.bgFacilityClearance) {
               clear = false;
               break;
             }
           }
-        } else if (clear && b.side === -1 && visLandmarks.length > 0) {
+        } else if (clear && b.side === lmSide && visLandmarks.length > 0) {
           for (let l = 0; l < visLandmarks.length; l++) {
             if (Math.abs(rel - visLandmarks[l]) < 16) {
               clear = false;
@@ -1267,7 +1278,8 @@ export class ThreeDriveScene {
     const isStopped = game.state === 'stopped';
     const camFollowRatio = isStopped ? 0.88 : 0.78;
     const lookFollowRatio = isStopped ? 0.75 : 0.58;
-    const buildingLookShift = isStopped && game.stopPhase === 'parked' ? 1.8 : 0;
+    const buildingLookShift =
+      isStopped && game.stopPhase === 'parked' ? facSide * 1.8 : 0;
 
     this.camera.position.set(
       playerRoadCenter - tangentShift + this._playerX * c.laneWidth * camFollowRatio + shakeX,

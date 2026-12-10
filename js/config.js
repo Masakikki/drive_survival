@@ -60,7 +60,11 @@ export const CONFIG = {
   facilityWindowSec: 1.84, // 停車可能ウィンドウの基準時間 (101m / 55m/s)
   stopDurationSec: 3,
   facilityEnterFallbackSec: 1.0, // シーン無しテスト用フォールバック進入時間
-  facilityExitSec: 0.9, // 建物前から右車線への合流所要時間
+  facilityExitSec: 0.9, // 建物前から施設側車線（左車線）への合流所要時間
+
+  // --- 左右配置（施設＝左 -1 / ランドマーク・ルート看板＝右 +1） ---
+  facilitySide: -1, // -1(左路肩・左端車線から進入) / 1(右路肩)
+  landmarkSide: 1, // 1(右路肩・右側背景) / -1(左路肩)
 
   // 実距離判定（進入レーン開始 z=+100 = 1.0表示km 〜 建物正面中心 z=-1.0 までのみ停車可能）
   carHalfLength: 2.0,
@@ -179,8 +183,8 @@ export const CONFIG = {
   roadsideSpacing: 18,
   bgBuildingCount: 20,
   bgBuildingSpacing: 19,
-  bgFacilityClearance: 105, // 施設周囲はこの距離だけ右側の背景建物を非表示にする
-  roadsideFacilityClearance: 102, // 施設周囲はこの距離だけ右側の木/街灯を非表示にする
+  bgFacilityClearance: 105, // 施設周囲はこの距離だけ施設側の背景建物を非表示にする
+  roadsideFacilityClearance: 102, // 施設周囲はこの距離だけ施設側の木/街灯を非表示にする
 
   storageBestKey: 'drive_survival_best_km_v1',
   storageBestLapsKey: 'gaman_drive_best_laps_v1',

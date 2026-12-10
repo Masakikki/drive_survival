@@ -92,7 +92,7 @@ test('strict building-frontage facility cutoff prevents stopping after passing b
   game.start();
   const first = game.scheduledFacilities[0];
   assert(first, 'first facility exists');
-  game.setPlayerLane(1);
+  game.setPlayerLane(CONFIG.facilitySide);
 
   // 入口レーン手前では接近中のみ・停車不可
   const beforeEntryDz =
@@ -122,7 +122,7 @@ test('strict building-frontage facility cutoff prevents stopping after passing b
   assert(game.tryStop() === false, 'tryStop rejected immediately after passing building');
 });
 
-test('right-lane-only facility entry rejects left/center lanes and allows right lane', () => {
+test('left-lane-only facility entry rejects right/center lanes and allows left lane', () => {
   const game = new DriveSurvivalGame(CONFIG, () => 0.5);
   game.start();
   const first = game.scheduledFacilities[0];
@@ -131,20 +131,20 @@ test('right-lane-only facility entry rejects left/center lanes and allows right 
   game.update(0.1, toEntranceDz);
   assert(game.facility !== null, 'facility beside player');
 
-  game.setPlayerLane(-1);
-  assert(game.isInFacilityLane === false, 'left lane is not facility lane');
-  assert(game.canStop === false, 'cannot stop from left lane');
-  assert(game.tryStop() === false, 'tryStop rejected in left lane');
+  game.setPlayerLane(1);
+  assert(game.isInFacilityLane === false, 'right lane is not facility lane');
+  assert(game.canStop === false, 'cannot stop from right lane');
+  assert(game.tryStop() === false, 'tryStop rejected in right lane');
 
   game.setPlayerLane(0);
   assert(game.isInFacilityLane === false, 'center lane is not facility lane');
   assert(game.canStop === false, 'cannot stop from center lane');
   assert(game.tryStop() === false, 'tryStop rejected in center lane');
 
-  game.setPlayerLane(1);
-  assert(game.isInFacilityLane === true, 'right lane is facility lane');
-  assert(game.canStop === true, 'canStop enabled in right lane');
-  assert(game.tryStop() === true, 'tryStop accepted in right lane');
+  game.setPlayerLane(-1);
+  assert(game.isInFacilityLane === true, 'left lane is facility lane');
+  assert(game.canStop === true, 'canStop enabled in left lane');
+  assert(game.tryStop() === true, 'tryStop accepted in left lane');
   assert(game.stopCount === 1, 'stopCount increments on tryStop');
 });
 
@@ -155,7 +155,7 @@ test('3-phase facility stop: entering -> parked -> exiting -> driving and preven
   const toEntranceDz =
     first.worldZ - (CONFIG.facilityStopStartDist - 10) - game.playerWorldZ;
   game.update(0.1, toEntranceDz);
-  game.setPlayerLane(1);
+  game.setPlayerLane(-1);
 
   game.gauges = { toilet: 85, hunger: 80, sleepy: 75, fuel: 90 };
   const expected = {};
@@ -191,7 +191,7 @@ test('3-phase facility stop: entering -> parked -> exiting -> driving and preven
   game.update(CONFIG.facilityExitSec + 0.1, 15);
   assert(game.state === 'driving', 'resumes driving after exit');
   assert(game.stopPhase === null, 'stopPhase cleared');
-  assert(game.playerLane === 1, 'returns on right lane');
+  assert(game.playerLane === CONFIG.facilitySide, 'returns on left facility lane');
   assert(game.facility === null, 'visited facility cannot be re-entered');
 });
 
@@ -471,7 +471,7 @@ test('Tsugaru Strait Ferry section detected strictly between Aomori (219) and Ha
 test('meibutsu is collected only on SA/PA stops in current region and not duplicated', () => {
   const game = new DriveSurvivalGame(CONFIG, () => 0.5, ROUTE_JAPAN_DATA);
   game.start();
-  game.setPlayerLane(1);
+  game.setPlayerLane(CONFIG.facilitySide);
 
   // Hiroshima region (57 display km)
   game.distance = 58;
@@ -727,7 +727,7 @@ test('1st lap triggers ending with clear time, continueNextLap reverses route & 
 test('meibutsuList rotates per lap across all 3 variants and keeps unique IDs across laps', () => {
   const game = new DriveSurvivalGame(CONFIG, () => 0.5, ROUTE_JAPAN_DATA);
   game.start();
-  game.setPlayerLane(1);
+  game.setPlayerLane(CONFIG.facilitySide);
 
   const stopAtHiroshimaSA = (lapNum, totalKm) => {
     game.lap = lapNum;
@@ -750,6 +750,41 @@ test('meibutsuList rotates per lap across all 3 variants and keeps unique IDs ac
   assert(game.collectedMeibutsu[0].meibutsu === 'もみじ饅頭', 'lap 1 variant');
   assert(game.collectedMeibutsu[1].meibutsu === '広島風お好み焼き', 'lap 2 variant');
   assert(game.collectedMeibutsu[2].meibutsu === '牡蠣', 'lap 3 variant');
+});
+
+test('developer debug helpers support gauge freeze/no-gameover, checkpoint/goal jumps, and direct lap start', () => {
+  const game = new DriveSurvivalGame(CONFIG, () => 0.5, ROUTE_JAPAN_DATA);
+  game.start();
+
+  // Freeze gauges + no-gameover
+  game.debugSetGauges(50);
+  assertClose(game.gauges.toilet, 50, 1e-6, 'debugSetGauges sets all gauges');
+  game.debugFreezeGauges = true;
+  game.update(2.0);
+  game.applyCollision();
+  assertClose(game.gauges.toilet, 50, 1e-6, 'debugFreezeGauges blocks update & collision increments');
+
+  game.debugFreezeGauges = false;
+  game.debugNoGameOver = true;
+  game.debugSetGauges(98);
+  game.update(5.0);
+  assert(game.state === 'driving', 'debugNoGameOver prevents gameover');
+  assertClose(game.gauges.toilet, CONFIG.gaugeMax - 1, 1e-6, 'gauges clamp at 99 when debugNoGameOver');
+
+  // Checkpoint jump & goal jump
+  assert(game.debugJumpToNextCheckpoint() === true, 'jumps to next checkpoint (Kumamoto)');
+  assert(game.routeProgress.currentCheckpoint.city === '熊本', 'jumped to Kumamoto');
+
+  assert(game.debugJumpBeforeGoal(1.5) === true, 'jumps before goal');
+  assertClose(game.routeProgress.remainingDisplayKmToGoal, 2, 0.5, 'right before Sapporo goal');
+
+  // Direct lap start (2nd lap reverse / 3rd lap forward)
+  assert(game.debugStartAtLap(2) === true, 'starts directly at lap 2');
+  assert(game.lap === 2 && game.state === 'driving', 'lap 2 driving');
+  assert(game.routeProgress.direction === 'reverse' && game.routeProgress.currentCheckpoint.city === '札幌', 'lap 2 starts at Sapporo reverse');
+
+  assert(game.debugStartAtLap(3) === true, 'starts directly at lap 3');
+  assert(game.lap === 3 && game.routeProgress.direction === 'forward' && game.routeProgress.currentCheckpoint.city === '鹿児島', 'lap 3 starts at Kagoshima forward');
 });
 
 test('SoundEngine replay flow recovers from idle spam and interrupted AudioContext', () => {

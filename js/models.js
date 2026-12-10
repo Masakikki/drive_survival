@@ -258,19 +258,25 @@ export function createFacilitySignTexture(facility, isAdvance = false, config = 
   ctx.textAlign = 'center';
   ctx.fillStyle = '#ffffff';
 
+  const isLeftFac = (config.facilitySide ?? -1) < 0;
+
   if (isAdvance) {
     const advLabel = formatDisplayDistance(
       worldMetersToDisplayKm(config.facilityAdvanceSignOffset || 100, config)
     );
     ctx.font = 'bold 22px system-ui, -apple-system, sans-serif';
-    ctx.fillText('この先 右側路肩へ', 128, 46);
+    ctx.fillText(isLeftFac ? 'この先 左側路肩へ' : 'この先 右側路肩へ', 128, 46);
 
     ctx.font = 'bold 38px system-ui, -apple-system, sans-serif';
     ctx.fillText(facility.short, 128, 92);
 
     ctx.font = 'bold 21px system-ui, -apple-system, sans-serif';
     ctx.fillStyle = '#ffe58f';
-    ctx.fillText(`${facility.name} ${advLabel}先 ▶`, 128, 130);
+    ctx.fillText(
+      isLeftFac ? `◀ ${facility.name} ${advLabel}先` : `${facility.name} ${advLabel}先 ▶`,
+      128,
+      130
+    );
   } else {
     ctx.font = 'bold 56px system-ui, -apple-system, sans-serif';
     ctx.fillText(facility.short, 128, 82);
@@ -280,7 +286,7 @@ export function createFacilitySignTexture(facility, isAdvance = false, config = 
 
     ctx.font = 'bold 18px system-ui, -apple-system, sans-serif';
     ctx.fillStyle = '#ffe58f';
-    ctx.fillText('🅿 右車線から停車OK', 128, 156);
+    ctx.fillText(isLeftFac ? '🅿 左車線から停車OK' : '🅿 右車線から停車OK', 128, 156);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -656,6 +662,8 @@ export function createFacilityComplex(facility, cache, config = CONFIG) {
       color: whiteLine,
     });
   }
+  const side = config.facilitySide ?? -1;
+
   // 入口ガイド斜線のみ（出口側の延長斜線は置かない）
   parts.push({
     geo: new THREE.PlaneGeometry(0.35, 3.2),
@@ -663,7 +671,7 @@ export function createFacilityComplex(facility, cache, config = CONFIG) {
     y: 0.06,
     z: apronFront - 1.2,
     rx: -Math.PI / 2,
-    rz: -0.5,
+    rz: side < 0 ? 0.5 : -0.5,
     color: 0xf5d25d,
   });
 
@@ -725,6 +733,12 @@ export function createFacilityComplex(facility, cache, config = CONFIG) {
     );
   }
 
+  if (side !== 1) {
+    for (const p of parts) {
+      if (p.x) p.x *= side;
+    }
+  }
+
   const group = new THREE.Group();
   const buildingMesh = new THREE.Mesh(
     mergePartsToGeometry(parts, true),
@@ -738,7 +752,7 @@ export function createFacilityComplex(facility, cache, config = CONFIG) {
     new THREE.PlaneGeometry(4.0, 2.7),
     new THREE.MeshBasicMaterial({ map: createFacilitySignTexture(facility, false, config) })
   );
-  signFace.position.set(2.2, 6.5, halfZ + 1.66);
+  signFace.position.set(2.2 * side, 6.5, halfZ + 1.66);
   group.add(signFace);
 
   return group;
@@ -748,10 +762,11 @@ export function createFacilityComplex(facility, cache, config = CONFIG) {
  * 施設の手前予告看板（2ドローコール: 結合済み支柱+枠 / 看板面）
  */
 export function createAdvanceSign(facility, cache, config = CONFIG) {
+  const side = config.facilitySide ?? -1;
   const parts = [
-    { geo: new THREE.CylinderGeometry(0.1, 0.1, 4.5, 6), x: 1.2, y: 2.25, color: 0xb8c2cc },
-    { geo: new THREE.CylinderGeometry(0.1, 0.1, 4.5, 6), x: 3.6, y: 2.25, color: 0xb8c2cc },
-    { geo: new THREE.BoxGeometry(4.4, 2.6, 0.2), x: 2.4, y: 4.4, color: 0xeef2f5 },
+    { geo: new THREE.CylinderGeometry(0.1, 0.1, 4.5, 6), x: 1.2 * side, y: 2.25, color: 0xb8c2cc },
+    { geo: new THREE.CylinderGeometry(0.1, 0.1, 4.5, 6), x: 3.6 * side, y: 2.25, color: 0xb8c2cc },
+    { geo: new THREE.BoxGeometry(4.4, 2.6, 0.2), x: 2.4 * side, y: 4.4, color: 0xeef2f5 },
   ];
 
   const group = new THREE.Group();
@@ -761,7 +776,7 @@ export function createAdvanceSign(facility, cache, config = CONFIG) {
     new THREE.PlaneGeometry(4.2, 2.4),
     new THREE.MeshBasicMaterial({ map: createFacilitySignTexture(facility, true, config) })
   );
-  face.position.set(2.4, 4.4, 0.12);
+  face.position.set(2.4 * side, 4.4, 0.12);
   group.add(face);
 
   return group;
@@ -1077,11 +1092,12 @@ export function createLandmarkGeometryForCheckpoint(checkpoint) {
 /**
  * ご当地距離標・県境・ランドマーク・フェリー看板アセンブリ（2ドローコール）
  */
-export function createRouteSignAssembly(cache) {
+export function createRouteSignAssembly(cache, config = CONFIG) {
+  const side = config.landmarkSide ?? 1;
   const parts = [
-    { geo: new THREE.CylinderGeometry(0.1, 0.12, 5.2, 6), x: -1.4, y: 2.6, color: 0xb0bac4 },
-    { geo: new THREE.CylinderGeometry(0.1, 0.12, 5.2, 6), x: -3.8, y: 2.6, color: 0xb0bac4 },
-    { geo: new THREE.BoxGeometry(4.6, 2.5, 0.2), x: -2.6, y: 4.8, color: 0xe6ecf2 },
+    { geo: new THREE.CylinderGeometry(0.1, 0.12, 5.2, 6), x: 1.4 * side, y: 2.6, color: 0xb0bac4 },
+    { geo: new THREE.CylinderGeometry(0.1, 0.12, 5.2, 6), x: 3.8 * side, y: 2.6, color: 0xb0bac4 },
+    { geo: new THREE.BoxGeometry(4.6, 2.5, 0.2), x: 2.6 * side, y: 4.8, color: 0xe6ecf2 },
   ];
 
   const canvas = document.createElement('canvas');
@@ -1097,7 +1113,7 @@ export function createRouteSignAssembly(cache) {
     new THREE.PlaneGeometry(4.4, 2.3),
     new THREE.MeshBasicMaterial({ map: texture })
   );
-  face.position.set(-2.6, 4.8, 0.12);
+  face.position.set(2.6 * side, 4.8, 0.12);
   group.add(face);
 
   return { group, canvas, texture };

@@ -56,6 +56,7 @@
       <div class="route-notice hidden" id="routeNotice"></div>
       <div class="toast hidden" id="feedbackToast"></div>
       <div class="perf-badge hidden" id="perfBadge"></div>
+      <button id="brakeBtn" type="button" class="brake-btn hidden" aria-label="減速（3周目から押している間ブレーキ）">🔒 減速(3周〜)</button>
 
       <!-- 開発者デバッグモード (?debug=1 時のみ表示) -->
       <button id="devToggleBtn" type="button" class="dev-toggle-btn hidden">🛠 DEV</button>
@@ -249,7 +250,6 @@
     <footer class="controls" aria-label="運転操作">
       <button id="leftBtn" type="button" class="steer-btn">◀ 左</button>
       <button id="stopBtn" type="button" class="stop-btn" disabled>止まる</button>
-      <button id="brakeBtn" type="button" class="brake-btn hidden" aria-label="減速（押している間ブレーキ）">🛑 減速</button>
       <button id="rightBtn" type="button" class="steer-btn">右 ▶</button>
     </footer>
   </div>

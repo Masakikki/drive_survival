@@ -279,6 +279,7 @@ const domCache = {
   stopDisabled: null,
   stopReady: null,
   stopText: '',
+  brakeVisible: null,
   brakeUnlocked: null,
   brakeActive: null,
   titleShown: null,
@@ -301,7 +302,6 @@ const elFacilityRecover = $('facilityRecover');
 const elFacilityCountdown = $('facilityCountdown');
 const elFacilityBar = $('facilityProgressBar');
 const elStopBtn = $('stopBtn');
-const elControls = document.querySelector('.controls');
 const elBrakeBtn = $('brakeBtn');
 const elTitleOverlay = $('titleOverlay');
 const elTitleBestBox = $('titleBestBox');
@@ -730,17 +730,24 @@ function setStopButton(disabled, ready, text) {
 
 function renderBrakeButton() {
   if (!elBrakeBtn) return;
-  const unlocked = game.isBrakeUnlocked;
-  if (domCache.brakeUnlocked !== unlocked) {
-    domCache.brakeUnlocked = unlocked;
-    elBrakeBtn.classList.toggle('hidden', !unlocked);
-    elControls?.classList.toggle('has-brake', unlocked);
+  const visible = game.state === 'driving' || game.state === 'stopped';
+  if (domCache.brakeVisible !== visible) {
+    domCache.brakeVisible = visible;
+    elBrakeBtn.classList.toggle('hidden', !visible);
   }
+  const unlocked = game.isBrakeUnlocked;
   const active = game.isBrakeActive;
-  if (domCache.brakeActive !== active) {
+  if (domCache.brakeUnlocked !== unlocked || domCache.brakeActive !== active) {
+    domCache.brakeUnlocked = unlocked;
     domCache.brakeActive = active;
-    elBrakeBtn.classList.toggle('active', active);
-    elBrakeBtn.textContent = active ? '🛑 減速中' : '🛑 減速';
+    elBrakeBtn.disabled = !unlocked;
+    elBrakeBtn.classList.toggle('locked', !unlocked);
+    elBrakeBtn.classList.toggle('active', unlocked && active);
+    elBrakeBtn.textContent = !unlocked
+      ? '🔒 減速(3周〜)'
+      : active
+        ? '🛑 減速中'
+        : '🛑 減速';
   }
 }
 
@@ -889,6 +896,7 @@ bindHoldSteer($('rightBtn'), 1);
 if (elBrakeBtn) {
   const startBrake = (e) => {
     e.preventDefault();
+    e.stopPropagation();
     hideHint();
     if (game.setBraking(true)) {
       sound.playBrakeStart();

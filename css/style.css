@@ -373,7 +373,7 @@ body {
 .toast {
   position: absolute;
   left: 50%;
-  bottom: 14px;
+  bottom: 50px;
   transform: translateX(-50%);
   max-width: calc(100% - 16px);
   width: max-content;
@@ -407,7 +407,7 @@ body {
 .tap-hint {
   position: absolute;
   left: 50%;
-  bottom: 10px;
+  bottom: 48px;
   transform: translateX(-50%);
   background: rgba(13, 18, 24, 0.78);
   color: #e4edf5;
@@ -1059,40 +1059,48 @@ body {
   cursor: default;
 }
 
+/* ブレーキボタン（ゲージエリア直上の右端に小さく配置） */
 .brake-btn {
-  flex: 1.05;
-  background: #2c1e24;
-  border-color: rgba(239, 71, 111, 0.52);
-  color: #ffd0da;
-  font-size: 13px;
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  z-index: 7;
+  padding: 6px 11px;
+  min-height: 34px;
+  border-radius: 999px;
+  border: 1px solid rgba(239, 71, 111, 0.65);
+  background: rgba(44, 24, 32, 0.9);
+  color: #ffd6df;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
   white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: transform 0.06s ease, background 0.12s ease, opacity 0.15s ease;
+}
+
+.brake-btn.locked {
+  padding: 5px 9px;
+  min-height: 26px;
+  font-size: 10px;
+  background: rgba(15, 22, 32, 0.72);
+  border-color: rgba(154, 173, 191, 0.35);
+  color: #9eb1c4;
+  opacity: 0.78;
+  cursor: default;
+  box-shadow: none;
 }
 
 .brake-btn.active {
   background: linear-gradient(135deg, #ef476f, #e63946);
   border-color: #ffb3c1;
   color: #ffffff;
-  box-shadow: 0 0 18px rgba(239, 71, 111, 0.55);
-  transform: scale(0.96);
-}
-
-.controls.has-brake {
-  gap: 6px;
-}
-
-.controls.has-brake .steer-btn {
-  flex: 1;
-  font-size: 15px;
-}
-
-.controls.has-brake .stop-btn {
-  flex: 1.25;
-  font-size: 13px;
-}
-
-.controls.has-brake .brake-btn {
-  flex: 1.05;
-  font-size: 13px;
+  box-shadow: 0 0 18px rgba(239, 71, 111, 0.6);
+  transform: scale(0.95);
 }
 
 .hidden {

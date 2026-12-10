@@ -74,7 +74,7 @@ export const ROUTE_JAPAN_DATA = {
       "meibutsu": "もみじ饅頭",
       "meibutsuList": [
         "もみじ饅頭",
-        "広島風お好み焼き",
+        "お好み焼き(広島)",
         "牡蠣"
       ],
       "order": 4,
@@ -119,7 +119,7 @@ export const ROUTE_JAPAN_DATA = {
       "meibutsu": "たこ焼き",
       "meibutsuList": [
         "たこ焼き",
-        "お好み焼き",
+        "お好み焼き(大阪)",
         "豚まん"
       ],
       "order": 7,

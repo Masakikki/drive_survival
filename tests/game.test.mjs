@@ -5,6 +5,9 @@ import {
   worldMetersToDisplayKm,
   displayKmToWorldMeters,
   formatDisplayDistance,
+  pickSafeTrafficLane,
+  computeTrafficCarSpeed,
+  verifyDebugPin,
 } from '../js/config.js';
 import {
   DriveSurvivalGame,
@@ -742,13 +745,13 @@ test('meibutsuList rotates per lap across all 3 variants and keeps unique IDs ac
   };
 
   stopAtHiroshimaSA(1, 58); // Forward Hiroshima -> もみじ饅頭
-  stopAtHiroshimaSA(2, 258 + (258 - 57) + 1); // Reverse Hiroshima -> 広島風お好み焼き
+  stopAtHiroshimaSA(2, 258 + (258 - 57) + 1); // Reverse Hiroshima -> お好み焼き(広島)
   stopAtHiroshimaSA(3, 516 + 58); // Lap 3 Hiroshima -> 牡蠣
   stopAtHiroshimaSA(4, 774 + (258 - 57) + 1); // Lap 4 wraps to 4:0 (already collected!)
 
   assert(game.collectedMeibutsu.length === 3, 'collected all 3 Hiroshima variants across laps without duplicate on lap 4');
   assert(game.collectedMeibutsu[0].meibutsu === 'もみじ饅頭', 'lap 1 variant');
-  assert(game.collectedMeibutsu[1].meibutsu === '広島風お好み焼き', 'lap 2 variant');
+  assert(game.collectedMeibutsu[1].meibutsu === 'お好み焼き(広島)', 'lap 2 variant');
   assert(game.collectedMeibutsu[2].meibutsu === '牡蠣', 'lap 3 variant');
 });
 
@@ -906,6 +909,95 @@ test('SoundEngine replay flow recovers from idle spam and interrupted AudioConte
   assert(sound._engineGain.gain.value > 0, 'replay engine gain recovers > 0');
   sound.playClick();
   sound.playLaneChange();
+});
+
+test('pickSafeTrafficLane never blocks all 3 lanes around same Z and respects same-lane spacing', () => {
+  // 2 lanes (-1, 0) occupied within ±wallCheckZRange -> lane 1 must NOT be picked (or allowed via forcedLane)
+  const twoLanesOccupied = [
+    { active: true, lane: -1, worldZ: 150 },
+    { active: true, lane: 0, worldZ: 162 },
+  ];
+  assert(
+    pickSafeTrafficLane(twoLanesOccupied, 155, CONFIG, () => 0.9, 1) === null,
+    '3rd lane must be rejected when 2 lanes are occupied near worldZ'
+  );
+  // Even at 172 (within ±30 of 150 & 162), lane 1 cannot be picked randomly
+  for (const r of [0, 0.35, 0.7, 0.99]) {
+    const picked = pickSafeTrafficLane(twoLanesOccupied, 172, CONFIG, () => r);
+    assert(picked !== 1, `random pick must leave lane 1 open, got ${picked}`);
+  }
+
+  // Only 1 lane occupied -> remaining 2 lanes are valid candidates
+  const oneLaneOccupied = [{ active: true, lane: -1, worldZ: 150 }];
+  assert(
+    pickSafeTrafficLane(oneLaneOccupied, 155, CONFIG, () => 0.5, 1) === 1,
+    'allowing 2nd occupied lane keeps 1 lane open'
+  );
+  // Same lane too close -> rejected
+  assert(
+    pickSafeTrafficLane(oneLaneOccupied, 155, CONFIG, () => 0.5, -1) === null,
+    'same-lane car closer than trafficSameLaneMinGap must be rejected'
+  );
+
+  // Inactive cars are ignored
+  const inactiveCars = [
+    { active: false, lane: -1, worldZ: 150 },
+    { active: false, lane: 0, worldZ: 150 },
+  ];
+  assert(
+    pickSafeTrafficLane(inactiveCars, 150, CONFIG, () => 0.5, 1) === 1,
+    'inactive slots should not block lanes'
+  );
+
+  // Monte Carlo stress: 200 spawns at clustered Z never occupy all 3 lanes within ±trafficWallCheckZRange
+  let seed = 42;
+  const rng = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const pool = [];
+  const wallRange = CONFIG.trafficWallCheckZRange;
+  for (let i = 0; i < 200; i++) {
+    const z = 100 + Math.floor(rng() * 12) * 10;
+    const lane = pickSafeTrafficLane(pool, z, CONFIG, rng);
+    if (lane !== null) {
+      pool.push({ active: true, lane, worldZ: z });
+    }
+  }
+  // Every sliding window of width wallRange across [70, 230] has at most 2 occupied lanes
+  for (let winStart = 70; winStart <= 230; winStart += 2) {
+    const lanesInWindow = new Set(
+      pool
+        .filter((c) => c.worldZ >= winStart && c.worldZ < winStart + wallRange)
+        .map((c) => c.lane)
+    );
+    assert(
+      lanesInWindow.size <= 2,
+      `at least 1 lane must remain open in [${winStart}, ${winStart + wallRange}), got ${lanesInWindow.size}`
+    );
+  }
+});
+
+test('computeTrafficCarSpeed varies per car within configured bounds', () => {
+  const minExpected = CONFIG.trafficSpeed * CONFIG.trafficSpeedMinFactor;
+  const maxExpected = CONFIG.trafficSpeed * CONFIG.trafficSpeedMaxFactor;
+  const slow = computeTrafficCarSpeed(CONFIG, () => 0);
+  const fast = computeTrafficCarSpeed(CONFIG, () => 1);
+  const mid = computeTrafficCarSpeed(CONFIG, () => 0.5);
+  assertClose(slow, minExpected, 1e-6, 'min traffic car speed');
+  assertClose(fast, maxExpected, 1e-6, 'max traffic car speed');
+  assert(fast > mid && mid > slow, 'traffic speeds vary monotonically with rng');
+});
+
+test('verifyDebugPin validates configured PIN strictly and safely', () => {
+  assert(verifyDebugPin(CONFIG.debugPin, CONFIG) === true, 'matching default debugPin passes');
+  assert(verifyDebugPin(` ${CONFIG.debugPin} `, CONFIG) === true, 'whitespace-trimmed debugPin passes');
+  assert(verifyDebugPin('0000', CONFIG) === false, 'wrong PIN fails');
+  assert(verifyDebugPin('', CONFIG) === false, 'empty PIN fails');
+  assert(verifyDebugPin(null, CONFIG) === false, 'null PIN fails');
+  assert(verifyDebugPin(undefined, CONFIG) === false, 'undefined PIN fails');
+  assert(verifyDebugPin('9876', { debugPin: '9876' }) === true, 'custom debugPin in CONFIG works');
+  assert(verifyDebugPin('9876', { debugPin: '' }) === false, 'blank configured PIN denies access');
 });
 
 print(`All ${passed} tests passed!`);

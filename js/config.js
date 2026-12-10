@@ -155,6 +155,11 @@ export const CONFIG = {
   trafficIntervalMin: 1.4,
   trafficIntervalMax: 3.0,
   trafficSpawnDist: 265,
+  trafficSpeedMinFactor: 0.84, // 他車個体差（下限倍率 ≒ 23.5m/s）
+  trafficSpeedMaxFactor: 1.16, // 他車個体差（上限倍率 ≒ 32.5m/s）
+  trafficSameLaneMinGap: 18, // 同一車線での出現最小間隔（m）
+  trafficWallCheckZRange: 30, // 全車線横一列ブロックを防ぐ判定幅（±m）
+  trafficMinFollowGap: 6.5, // 同一車線で後続他車が追いついた時の最小車間（m）
   trafficColors: [0x5c9ad2, 0xd9b85f, 0x7bc47f, 0xd86c9a, 0xa8b4be, 0xe8edf2],
 
   playerCarZ: 2.0, // 自車のワールド前方基準（scene内では z = -2.0）
@@ -191,6 +196,10 @@ export const CONFIG = {
   storageBestClearTimeKey: 'gaman_drive_best_clear_sec_v1',
   storageMuteKey: 'gaman_drive_muted_v1',
   storageMeibutsuKey: 'gaman_drive_meibutsu_v1',
+
+  // --- 開発者モード設定 ---
+  // ?debug=1 のPIN認証用（仮値：公開時は任意の値へ変更してください。静的サイトのため抑止目的）
+  debugPin: 'BakagamedevDev',
 
   // --- ご当地・日本縦断ルート設定 ---
   routeGoalTitle: '日本縦断制覇',
@@ -255,4 +264,87 @@ export function curveSlopeAt(worldZ, config = CONFIG) {
  */
 export function curveHeadingAt(worldZ, config = CONFIG) {
   return -Math.atan2(curveSlopeAt(worldZ, config), 1);
+}
+
+/**
+ * 他車出現時に「同Z付近で全3車線が横一列に塞がらない」安全な車線 (-1 | 0 | 1) を選ぶ。
+ * 条件を満たす車線がない場合は null を返す（出現スキップ）。
+ */
+export function pickSafeTrafficLane(
+  activeCars,
+  worldZ,
+  config = CONFIG,
+  rng = Math.random,
+  forcedLane = null
+) {
+  const sameLaneGap = config.trafficSameLaneMinGap ?? 18;
+  const wallSpan = config.trafficWallCheckZRange ?? 30;
+  const sameLaneBlocked = new Set();
+  const nearCars = [];
+
+  for (let i = 0; i < activeCars.length; i++) {
+    const car = activeCars[i];
+    if (!car || car.active === false) continue;
+    const dz = Math.abs(car.worldZ - worldZ);
+    if (dz < sameLaneGap) {
+      sameLaneBlocked.add(car.lane);
+    }
+    if (dz < wallSpan) {
+      nearCars.push(car);
+    }
+  }
+
+  const lanes = [-1, 0, 1];
+  const safeLanes = [];
+  for (let i = 0; i < lanes.length; i++) {
+    const lane = lanes[i];
+    if (sameLaneBlocked.has(lane)) continue;
+
+    // 他の2車線それぞれに居る近傍車との組が幅 wallSpan 未満に3車線揃うならブロックとみなす
+    let formsWall = false;
+    for (let a = 0; a < nearCars.length && !formsWall; a++) {
+      const c1 = nearCars[a];
+      if (c1.lane === lane) continue;
+      for (let b = a + 1; b < nearCars.length; b++) {
+        const c2 = nearCars[b];
+        if (c2.lane === lane || c2.lane === c1.lane) continue;
+        const minZ = Math.min(worldZ, c1.worldZ, c2.worldZ);
+        const maxZ = Math.max(worldZ, c1.worldZ, c2.worldZ);
+        if (maxZ - minZ < wallSpan) {
+          formsWall = true;
+          break;
+        }
+      }
+    }
+    if (!formsWall) {
+      safeLanes.push(lane);
+    }
+  }
+
+  if (forcedLane !== null && forcedLane !== undefined) {
+    return safeLanes.includes(forcedLane) ? forcedLane : null;
+  }
+  if (safeLanes.length === 0) return null;
+  const idx = Math.min(safeLanes.length - 1, Math.floor(rng() * safeLanes.length));
+  return safeLanes[idx];
+}
+
+/**
+ * 他車1台ごとの走行速度を計算する（隊列固定化を防ぐための適度なばらつき）。
+ */
+export function computeTrafficCarSpeed(config = CONFIG, rng = Math.random) {
+  const base = config.trafficSpeed ?? 28;
+  const minF = config.trafficSpeedMinFactor ?? 0.84;
+  const maxF = config.trafficSpeedMaxFactor ?? 1.16;
+  const t = Math.max(0, Math.min(1, rng()));
+  return base * (minF + t * (maxF - minF));
+}
+
+/**
+ * 開発者モード (?debug=1) の PIN 入力値を検証する。
+ */
+export function verifyDebugPin(input, config = CONFIG) {
+  const expected = String(config.debugPin ?? '').trim();
+  if (!expected) return false;
+  return String(input ?? '').trim() === expected;
 }

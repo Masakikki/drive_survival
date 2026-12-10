@@ -84,6 +84,29 @@
         </div>
       </div>
 
+      <!-- 開発者モードPIN認証モーダル (?debug=1 時のみ表示) -->
+      <div class="dev-pin-overlay hidden" id="devPinModal" role="dialog" aria-modal="true" aria-label="開発者モードPIN認証">
+        <div class="dev-pin-card">
+          <div class="dev-pin-title">🔒 開発者モード PIN認証</div>
+          <p class="dev-pin-sub">PINを入力してください（誤入力・キャンセル時は通常モードになります）</p>
+          <form id="devPinForm" class="dev-pin-form">
+            <input
+              id="devPinInput"
+              class="dev-pin-input"
+              type="password"
+              inputmode="numeric"
+              autocomplete="off"
+              maxlength="16"
+              placeholder="PINを入力"
+            />
+            <div class="dev-pin-actions">
+              <button type="submit" id="devPinSubmitBtn" class="dev-pin-submit">認証</button>
+              <button type="button" id="devPinCancelBtn" class="dev-pin-cancel">通常モードで遊ぶ</button>
+            </div>
+          </form>
+        </div>
+      </div>
+
       <!-- 初期操作ヒント（ゲーム開始後に表示） -->
       <div class="tap-hint hidden" id="tapHint">画面左右タップ または ◀ ▶ で車線変更</div>
 

@@ -5,6 +5,8 @@ import {
   curveSlopeAt,
   curveHeadingAt,
   displayKmToWorldMeters,
+  pickSafeTrafficLane,
+  computeTrafficCarSpeed,
 } from './config.js';
 import {
   createRoadTexture,
@@ -571,6 +573,7 @@ export class ThreeDriveScene {
           active: false,
           lane: 0,
           worldZ: 0,
+          speed: this.config.trafficSpeed,
           hit: false,
         };
         grp.slots.push(slot);
@@ -593,22 +596,19 @@ export class ThreeDriveScene {
     }
     if (!slot) return null;
 
-    const lane =
-      forcedLane !== null
-        ? forcedLane
-        : Math.floor(Math.random() * 3) - 1;
-
-    for (let i = 0; i < this.trafficPool.length; i++) {
-      const other = this.trafficPool[i];
-      if (!other.active) continue;
-      if (Math.abs(other.worldZ - worldZ) < 18 && other.lane === lane) {
-        return null;
-      }
-    }
+    const lane = pickSafeTrafficLane(
+      this.trafficPool,
+      worldZ,
+      this.config,
+      Math.random,
+      forcedLane
+    );
+    if (lane === null) return null;
 
     slot.active = true;
     slot.lane = lane;
     slot.worldZ = worldZ;
+    slot.speed = computeTrafficCarSpeed(this.config, Math.random);
     slot.hit = false;
     return lane;
   }
@@ -684,9 +684,28 @@ export class ThreeDriveScene {
     for (let i = 0; i < this.trafficPool.length; i++) {
       const car = this.trafficPool[i];
       if (!car.active) continue;
-      car.worldZ += c.trafficSpeed * dt;
+      car.worldZ += (car.speed || c.trafficSpeed) * dt;
       if (car.worldZ - this.distance < -20) {
         car.active = false;
+      }
+    }
+
+    // 速度差で同一車線の後続他車が先行他車をすり抜けないよう車間を保つ
+    const minFollowGap = c.trafficMinFollowGap || 6.5;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < this.trafficPool.length; i++) {
+        const carA = this.trafficPool[i];
+        if (!carA.active) continue;
+        for (let j = i + 1; j < this.trafficPool.length; j++) {
+          const carB = this.trafficPool[j];
+          if (!carB.active || carA.lane !== carB.lane) continue;
+          const rear = carA.worldZ <= carB.worldZ ? carA : carB;
+          const front = rear === carA ? carB : carA;
+          if (front.worldZ - rear.worldZ < minFollowGap) {
+            rear.worldZ = front.worldZ - minFollowGap;
+            rear.speed = Math.min(rear.speed || c.trafficSpeed, front.speed || c.trafficSpeed);
+          }
+        }
       }
     }
 
@@ -714,14 +733,15 @@ export class ThreeDriveScene {
       if (nearestAhead && nearestGap - proposedDz <= c.minCarGap) {
         proposedDz = Math.max(0, nearestGap - c.minCarGap);
         this.blockedByTraffic = true;
+        const aheadSpeed = nearestAhead.speed || c.trafficSpeed;
         if (!nearestAhead.hit) {
           nearestAhead.hit = true;
-          this.speed = c.trafficSpeed * 0.82;
+          this.speed = aheadSpeed * 0.82;
           this.shake = c.impactShakeDuration;
           this._impactPitch = 0.085;
           impactKind = 'rear';
         } else {
-          this.speed = Math.min(this.speed, c.trafficSpeed);
+          this.speed = Math.min(this.speed, aheadSpeed);
         }
       }
 

@@ -2,6 +2,7 @@ import {
   CONFIG,
   worldMetersToDisplayKm,
   formatDisplayDistance,
+  verifyDebugPin,
 } from './config.js';
 import { DriveSurvivalGame } from './game.js';
 import { ThreeDriveScene } from './scene.js';
@@ -35,7 +36,9 @@ function loadBest() {
 
 const urlParams = new URLSearchParams(location.search);
 const showPerf = urlParams.get('perf') === '1';
-const isDebugMode = urlParams.get('debug') === '1';
+const hasDebugQuery = urlParams.get('debug') === '1';
+// 開発者モードは ?debug=1 かつ PIN認証通過後のみ有効（誤入力時は通常モード）
+let isDebugMode = false;
 
 // iOS Safari 等で下部ボタンが見切れないよう実ビューポート高さを --app-h へ同期
 function syncViewportHeight() {
@@ -916,7 +919,7 @@ document.addEventListener(
       target instanceof Element &&
       Boolean(
         target.closest(
-          'a, .collection-list, .gameover-card, .title-card-gate, #muteBtn, #stopBtn, #devPanel, #devToggleBtn'
+          'a, .collection-list, .gameover-card, .title-card-gate, #muteBtn, #stopBtn, #devPanel, #devToggleBtn, #devPinModal'
         )
       );
     if (!keepDefaultClick && now - lastTouchEndAt < 350) {
@@ -933,6 +936,8 @@ for (const evName of ['gesturestart', 'gesturechange']) {
 }
 
 window.addEventListener('keydown', (e) => {
+  if (elDevPinModal && !elDevPinModal.classList.contains('hidden')) return;
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
   if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
     hideHint();
     if (!e.repeat) {
@@ -991,10 +996,20 @@ if (showPerf && perfBadge) perfBadge.classList.remove('hidden');
 const elDevToggle = $('devToggleBtn');
 const elDevPanel = $('devPanel');
 const elDevStatusText = $('devStatusText');
+const elDevPinModal = $('devPinModal');
+const elDevPinForm = $('devPinForm');
+const elDevPinInput = $('devPinInput');
+const elDevPinCancelBtn = $('devPinCancelBtn');
 let currentFps = 0;
+let debugInitialized = false;
 
-if (isDebugMode && elDevToggle && elDevPanel) {
+function enableDebugMode() {
+  isDebugMode = true;
+  if (!elDevToggle || !elDevPanel) return;
   elDevToggle.classList.remove('hidden');
+  elDevPanel.classList.remove('hidden');
+  if (debugInitialized) return;
+  debugInitialized = true;
 
   const afterDebugAction = (resetSceneTraffic = false) => {
     sound.prepareForRun();
@@ -1090,6 +1105,31 @@ if (isDebugMode && elDevToggle && elDevPanel) {
   });
 
   syncDevToggles();
+}
+
+if (hasDebugQuery && elDevPinModal) {
+  elDevPinModal.classList.remove('hidden');
+  setTimeout(() => elDevPinInput?.focus(), 30);
+
+  elDevPinForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const entered = elDevPinInput ? elDevPinInput.value : '';
+    if (elDevPinInput) elDevPinInput.value = '';
+    elDevPinModal.classList.add('hidden');
+    if (verifyDebugPin(entered, CONFIG)) {
+      enableDebugMode();
+      showToast('🛠 開発者モードを有効化しました（記録は保存されません）', 2200);
+    } else {
+      isDebugMode = false;
+      showToast('PINが違います（通常モードで起動します）', 2400);
+    }
+  });
+
+  elDevPinCancelBtn?.addEventListener('click', () => {
+    if (elDevPinInput) elDevPinInput.value = '';
+    elDevPinModal.classList.add('hidden');
+    isDebugMode = false;
+  });
 }
 
 let perfFrames = 0;

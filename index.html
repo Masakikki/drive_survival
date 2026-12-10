@@ -1,8 +1,10 @@
 <!DOCTYPE html>
 <html lang="ja">
+
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>がまんドライブ</title>
   <link rel="stylesheet" href="./css/style.css" />
   <script type="importmap">
@@ -13,14 +15,15 @@
     }
   </script>
   <!-- Google tag (gtag.js) -->
-  <script async src="https://www.googletagmanager.com/gtag/js?id=G-ZWB1CMSTXFUD"></script>
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-ZWB1CMSTXF"></script>
   <script>
     window.dataLayer = window.dataLayer || [];
-    function gtag(){dataLayer.push(arguments);}
+    function gtag() { dataLayer.push(arguments); }
     gtag('js', new Date());
-    gtag('config', 'G-ZWB1CMSTXFUD');
+    gtag('config', 'G-ZWB1CMSTXF');
   </script>
 </head>
+
 <body>
   <div id="app">
     <header class="topbar">
@@ -56,7 +59,9 @@
           </div>
           <div class="facility-countdown" id="facilityCountdown">5.0s</div>
         </div>
-        <div class="facility-progress"><div id="facilityProgressBar"></div></div>
+        <div class="facility-progress">
+          <div id="facilityProgressBar"></div>
+        </div>
       </div>
 
       <!-- 一瞬の衝突/回復フィードバック & ルート通知 & ?perf=1 計測表示 -->
@@ -99,15 +104,8 @@
           <div class="dev-pin-title">🔒 開発者モード PIN認証</div>
           <p class="dev-pin-sub">PINを入力してください（誤入力・キャンセル時は通常モードになります）</p>
           <form id="devPinForm" class="dev-pin-form">
-            <input
-              id="devPinInput"
-              class="dev-pin-input"
-              type="password"
-              inputmode="numeric"
-              autocomplete="off"
-              maxlength="16"
-              placeholder="PINを入力"
-            />
+            <input id="devPinInput" class="dev-pin-input" type="password" inputmode="numeric" autocomplete="off"
+              maxlength="16" placeholder="PINを入力" />
             <div class="dev-pin-actions">
               <button type="submit" id="devPinSubmitBtn" class="dev-pin-submit">認証</button>
               <button type="button" id="devPinCancelBtn" class="dev-pin-cancel">通常モードで遊ぶ</button>
@@ -272,4 +270,5 @@
   </script>
   <script type="module" src="./js/main.js"></script>
 </body>
+
 </html>

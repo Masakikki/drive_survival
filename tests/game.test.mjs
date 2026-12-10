@@ -354,13 +354,28 @@ test('title system Priority 3 (distance tiers) and multi-line X share format', (
     '称号：週末ドライバー',
     '',
     '82.3km走破しました！',
+    `🎮プレイ：${CONFIG.shareUrl}`,
     '#がまんドライブ #ブラウザゲーム',
   ].join('\n');
   assert(summary.shareText === expectedShare, 'shareText matches exact multi-line format');
   assert(
     buildShareText('無傷ドライバー', 105.0, '105.0km走破、傷ひとつなし！') ===
-      '🚗『がまんドライブ』\n距離：105.0km\n称号：無傷ドライバー\n\n105.0km走破、傷ひとつなし！\n#がまんドライブ #ブラウザゲーム',
+      '🚗『がまんドライブ』\n距離：105.0km\n称号：無傷ドライバー\n\n105.0km走破、傷ひとつなし！\n🎮プレイ：https://x.gd/3Hybn\n#がまんドライブ #ブラウザゲーム',
     'buildShareText helper matches exact format'
+  );
+  const customShare = buildShareText(
+    'テスト称号',
+    12.3,
+    'テスト一言',
+    { ...CONFIG, shareUrl: 'https://example.com/custom' }
+  );
+  assert(
+    customShare.includes('\nテスト一言\n🎮プレイ：https://example.com/custom\n#がまんドライブ #ブラウザゲーム'),
+    'buildShareText reads shareUrl from config'
+  );
+  assert(
+    decodeURIComponent(encodeURIComponent(summary.shareText)) === expectedShare,
+    'shareText survives encodeURIComponent roundtrip cleanly'
   );
 });
 
@@ -579,8 +594,9 @@ test('goalReached grants Priority 0 title and result/share reflect location, mei
   assert(
     midSummary.shareText.includes('到達：広島') &&
       midSummary.shareText.includes('名物：1/60個') &&
-      midSummary.shareText.includes('🎯達成：2'),
-    'shareText includes reached city, 60-total meibutsu count, and mission clear count'
+      midSummary.shareText.includes('🎯達成：2') &&
+      midSummary.shareText.includes('\n🎮プレイ：https://x.gd/3Hybn\n#がまんドライブ #ブラウザゲーム'),
+    'shareText includes reached city, 60-total meibutsu count, mission clear count, and shareUrl'
   );
 
   // Goal reached result (258 display km -> enters ending first, then gameover summary)
@@ -595,8 +611,9 @@ test('goalReached grants Priority 0 title and result/share reflect location, mei
   assert(goalSummary.title === '日本縦断制覇', 'goal game gets 日本縦断制覇');
   assert(
     goalSummary.shareText.includes('札幌ゴール！') &&
-      goalSummary.shareText.includes('称号：日本縦断制覇'),
-    'goal shareText includes Sapporo goal and special title'
+      goalSummary.shareText.includes('称号：日本縦断制覇') &&
+      goalSummary.shareText.includes('\n🎮プレイ：https://x.gd/3Hybn\n#がまんドライブ #ブラウザゲーム'),
+    'goal shareText includes Sapporo goal, special title, and shareUrl'
   );
 });
 

@@ -7,6 +7,7 @@
 export const CONFIG = {
   // --- タイトル・SNSシェア設定 ---
   gameTitle: 'がまんドライブ',
+  shareUrl: 'https://x.gd/3Hybn', // ゲーム本体の短縮URL（1か所変更で全シェア文へ反映）
   shareHashtag: '#がまんドライブ',
   shareSubHashtag: '#ブラウザゲーム',
 

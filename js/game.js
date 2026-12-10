@@ -104,6 +104,13 @@ export function buildShareText(
   routeInfo = null
 ) {
   const km = Number(distance || 0).toFixed(1);
+  const shareUrl = String(config.shareUrl ?? '').trim();
+  const tailLines = [message];
+  if (shareUrl) {
+    tailLines.push(`🎮プレイ：${shareUrl}`);
+  }
+  tailLines.push(`${config.shareHashtag} ${config.shareSubHashtag}`);
+
   if (routeInfo) {
     const completed = routeInfo.completedLaps || 0;
     const locLabel =
@@ -122,8 +129,7 @@ export function buildShareText(
       `名物：${routeInfo.meibutsuCount}/${totalMb}個｜🎯達成：${routeInfo.missionClearCount || 0}${clearPart}`,
       `称号：${title}`,
       '',
-      message,
-      `${config.shareHashtag} ${config.shareSubHashtag}`,
+      ...tailLines,
     ].join('\n');
   }
 
@@ -132,8 +138,7 @@ export function buildShareText(
     `距離：${km}km`,
     `称号：${title}`,
     '',
-    message,
-    `${config.shareHashtag} ${config.shareSubHashtag}`,
+    ...tailLines,
   ].join('\n');
 }
 

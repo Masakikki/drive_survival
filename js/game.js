@@ -112,9 +112,10 @@ export function buildShareText(
   tailLines.push(`${config.shareHashtag} ${config.shareSubHashtag}`);
 
   if (routeInfo) {
+    const lap = routeInfo.lap || 1;
     const completed = routeInfo.completedLaps || 0;
     const locLabel =
-      completed >= 2
+      completed >= 2 || (completed >= 1 && lap >= 2)
         ? `${completed}周完走・${routeInfo.reachedCity}`
         : routeInfo.goalReached
           ? `${routeInfo.reachedCity}ゴール！`

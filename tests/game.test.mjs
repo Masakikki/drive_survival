@@ -1226,4 +1226,47 @@ test('serializeState and restoreState round-trip driving, facility-paused, stats
   assert(restoredFac.restoreState({ version: 99, distance: 10, worldZ: 10, gauges: {} }) === false, 'bad version rejected');
 });
 
+test('buildShareText formats 1st-lap goal vs 2nd-lap mid-run gameover without false goal label', () => {
+  // 1) 1st-lap goal reaching ending -> keeps 「札幌ゴール！」
+  const lap1Goal = new DriveSurvivalGame(CONFIG, () => 0.5, ROUTE_JAPAN_DATA);
+  lap1Goal.start();
+  lap1Goal.update(1, 258 * CONFIG.worldMetersPerDisplayKm);
+  assert(lap1Goal.state === 'ending' && lap1Goal.lap === 1, '1st lap reached ending');
+  const endingSummary = lap1Goal.getResultSummary();
+  assert(
+    endingSummary.shareText.includes('距離：258.0km（札幌ゴール！）'),
+    `1st lap goal shareText keeps Sapporo goal label, got:\n${endingSummary.shareText}`
+  );
+
+  // 2) Continue into 2nd lap (reverse) and trigger gameover near Shimonoseki -> 「1周完走・下関」 without 「ゴール！」
+  assert(lap1Goal.continueNextLap() === true && lap1Goal.lap === 2, 'entered lap 2');
+  // In reverse (total 258km), Shimonoseki is cumulativeDisplayKm=39 -> lapDisplayKm = 258 - 39 = 219
+  lap1Goal.distance = 258 + 220;
+  lap1Goal.update(0.1, 0);
+  lap1Goal.state = 'gameover';
+  lap1Goal.gameOverKey = 'fuel';
+  const lap2Summary = lap1Goal.getResultSummary();
+  assert(lap2Summary.route.reachedCity === '下関', `expected Shimonoseki, got ${lap2Summary.route.reachedCity}`);
+  assert(
+    lap2Summary.shareText.includes('距離：478.0km（1周完走・下関）') &&
+      !lap2Summary.shareText.includes('ゴール！'),
+    `2nd-lap mid-run shareText must show 1周完走・下関 without ゴール！, got:\n${lap2Summary.shareText}`
+  );
+
+  // 3) 3rd-lap mid-run (2 completed laps) -> 「2周完走・○○」
+  const lap3Text = buildShareText('日本縦断制覇', 600.0, 'MSG', CONFIG, {
+    lap: 3,
+    completedLaps: 2,
+    goalReached: true,
+    reachedCity: '岡山',
+    meibutsuCount: 5,
+    totalMeibutsu: 60,
+    missionClearCount: 3,
+  });
+  assert(
+    lap3Text.includes('距離：600.0km（2周完走・岡山）') && !lap3Text.includes('ゴール！'),
+    `3rd-lap shareText keeps 2周完走・岡山 format, got:\n${lap3Text}`
+  );
+});
+
 print(`All ${passed} tests passed!`);

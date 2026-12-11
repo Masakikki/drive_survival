@@ -187,6 +187,83 @@ export class ThreeDriveScene {
     }
   }
 
+  /**
+   * ポーズからの再開時に直前他車を避け、安全な徐行速度へ整える
+   */
+  prepareResume(game) {
+    const c = this.config;
+    this.steerDir = 0;
+    this._steerHoldTimer = 0;
+    this.shake = 0;
+    this._impactPitch = 0;
+    this._impactRoll = 0;
+    this._pendingCollision = null;
+    this.blockedByTraffic = false;
+
+    const pz = this.distance + c.playerCarZ;
+    const clearAhead = c.resumeClearTrafficAhead ?? 80;
+    for (const car of this.trafficPool) {
+      if (!car.active) continue;
+      if (car.worldZ >= pz - 25 && car.worldZ <= pz + clearAhead) {
+        car.active = false;
+      }
+    }
+
+    if (game.state === 'driving') {
+      const startSpeed = c.scrollSpeed * (c.resumeStartSpeedFactor ?? 0.45);
+      this.speed = Math.min(this.speed, startSpeed);
+    } else if (game.state === 'stopped' && game.stopPhase === 'parked') {
+      this.speed = 0;
+    }
+  }
+
+  /**
+   * 中断セーブ復元時に 3D シーンの距離・車線・停車位置・ルート表示を同期する
+   */
+  syncToGameState(game) {
+    const c = this.config;
+    this.distance = Math.max(0, game.worldZ || 0);
+    this.playerLane = game.playerLane ?? 0;
+    this.steerDir = 0;
+    this._steerHoldTimer = 0;
+    this.shake = 0;
+    this._impactPitch = 0;
+    this._brakePitch = 0;
+    this._impactRoll = 0;
+    this._pendingCollision = null;
+    this.blockedByTraffic = false;
+    this.nextTrafficIn = 1.6;
+
+    if (game.state === 'stopped' && game.stoppedFacility && game.stopPhase !== 'exiting') {
+      const parkX = this._facilityParkLaneX(game.stoppedFacility);
+      this._playerX = parkX;
+      this._prevPlayerX = parkX;
+      this.speed = 0;
+    } else {
+      this._playerX = this.playerLane;
+      this._prevPlayerX = this.playerLane;
+      this.speed =
+        game.state === 'driving'
+          ? c.scrollSpeed * (c.resumeStartSpeedFactor ?? 0.45)
+          : 0;
+    }
+
+    this._ferryBlend = game.inFerrySection ? 1 : 0;
+    this._lastRenderLap = game.lap || 1;
+    this._lastDistSignKey = '';
+    this._lastBorderSignOrder = '';
+    this._lastLandmarkSignOrder = '';
+
+    for (const slot of this.trafficPool) {
+      slot.active = false;
+      slot.hit = false;
+    }
+
+    const pz = this.distance + c.playerCarZ;
+    this._spawnTrafficAt(pz + 125, -1);
+    this._spawnTrafficAt(pz + 205, 1);
+  }
+
   resize(width, height) {
     if (!width || !height) return;
     this.camera.aspect = width / height;
@@ -638,6 +715,10 @@ export class ThreeDriveScene {
       this.blockedByTraffic = false;
       return this._idleMotion;
     }
+    if (game.state === 'paused') {
+      this.steerDir = 0;
+      return this._idleMotion;
+    }
 
     const c = this.config;
     const driving = game.state === 'driving';
@@ -715,9 +796,14 @@ export class ThreeDriveScene {
 
     if (driving) {
       const braking = Boolean(game.isBrakeActive);
-      const targetSpeed = braking
+      const resumeRatio =
+        typeof game.getResumeSpeedCeilingRatio === 'function'
+          ? game.getResumeSpeedCeilingRatio()
+          : 1.0;
+      const baseTarget = braking
         ? c.scrollSpeed * (c.brakeSpeedFactor ?? 0.4)
         : c.scrollSpeed;
+      const targetSpeed = Math.min(baseTarget, c.scrollSpeed * resumeRatio);
       if (this.speed > targetSpeed) {
         this.speed = Math.max(
           targetSpeed,

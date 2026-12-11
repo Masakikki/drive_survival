@@ -205,6 +205,9 @@ export class DriveSurvivalGame {
     this._enterElapsed = 0;
     this.isBraking = false;
     this._brakeSpeedRatio = 1.0;
+    this.pausedFromState = null; // null | 'driving' | 'stopped'
+    this.pauseReason = null; // null | 'manual' | 'auto'
+    this.resumeSlowTimer = 0;
 
     this.goalReached = false;
     this.lap = 1;
@@ -275,6 +278,9 @@ export class DriveSurvivalGame {
     );
     this.isBraking = false;
     this._brakeSpeedRatio = 1.0;
+    this.pausedFromState = null; // null | 'driving' | 'stopped'
+    this.pauseReason = null; // null | 'manual' | 'auto'
+    this.resumeSlowTimer = 0;
     this._advanceToNextLap('lap_start');
     this.state = 'driving';
     this.stopPhase = null;
@@ -331,6 +337,280 @@ export class DriveSurvivalGame {
       return false;
     }
     this.isBraking = true;
+    return true;
+  }
+
+  /**
+   * 手動ポーズ可否（GS以外の施設に停車中のときだけ許可）
+   */
+  get canManualPause() {
+    if (this.state !== 'stopped' || !this.stoppedFacility) return false;
+    const excluded = this.config.pauseExcludedFacilityTypes || ['gas'];
+    return !excluded.includes(this.stoppedFacility.type);
+  }
+
+  /**
+   * ポーズへ移行する（reason: 'manual' | 'auto'）
+   */
+  pause(reason = 'manual') {
+    if (reason === 'manual') {
+      if (!this.canManualPause) return false;
+    } else if (this.state !== 'driving' && this.state !== 'stopped') {
+      return false;
+    }
+    this.pausedFromState = this.state;
+    this.pauseReason = reason;
+    this.state = 'paused';
+    this.isBraking = false;
+    this._brakeSpeedRatio = 1.0;
+    return true;
+  }
+
+  /**
+   * ポーズから再開する（走行復帰時は徐行保護タイマーを付与）
+   */
+  resume() {
+    if (this.state !== 'paused' || !this.pausedFromState) return false;
+    this.state = this.pausedFromState;
+    this.pausedFromState = null;
+    this.pauseReason = null;
+    if (this.state === 'driving') {
+      this.resumeSlowTimer = Math.max(
+        0,
+        this.config.resumeSlowDurationSec ?? 2.0
+      );
+    }
+    return true;
+  }
+
+  /**
+   * 再開直後の徐行上限倍率（0.45 -> 1.0 へ滑らかに復帰）
+   */
+  getResumeSpeedCeilingRatio() {
+    const dur = Math.max(0.1, this.config.resumeSlowDurationSec ?? 2.0);
+    if (this.resumeSlowTimer <= 0) return 1.0;
+    const startFactor = this.config.resumeStartSpeedFactor ?? 0.45;
+    const progress = 1 - Math.max(0, Math.min(1, this.resumeSlowTimer / dur));
+    return startFactor + (1 - startFactor) * progress;
+  }
+
+  canSaveState() {
+    return (
+      this.state === 'driving' ||
+      this.state === 'stopped' ||
+      this.state === 'paused'
+    );
+  }
+
+  /**
+   * 中断再開用の現在状態をプレーンオブジェクトへ直列化する
+   */
+  serializeState() {
+    if (!this.canSaveState()) return null;
+    const resumeState =
+      this.state === 'paused'
+        ? this.pausedFromState || 'driving'
+        : this.state;
+    const prog = this.routeProgress;
+    const fac = this.stoppedFacility;
+
+    return {
+      version: 1,
+      savedAt: Date.now(),
+      resumeState,
+      pauseReason: this.pauseReason,
+      distance: this.distance,
+      worldZ: this.worldZ,
+      playerLane: this.playerLane,
+      gauges: { ...this.gauges },
+      stopPhase: resumeState === 'stopped' ? this.stopPhase : null,
+      stopTimer: resumeState === 'stopped' ? this.stopTimer : 0,
+      exitTimer: resumeState === 'stopped' ? this.exitTimer : 0,
+      stopTargetWorldZ: resumeState === 'stopped' ? this.stopTargetWorldZ : null,
+      stoppedFacility:
+        resumeState === 'stopped' && fac
+          ? {
+              id: fac.id,
+              type: fac.type,
+              worldZ: fac.worldZ,
+              visited: Boolean(fac.visited),
+            }
+          : null,
+      collisionCount: this.collisionCount,
+      stopCount: this.stopCount,
+      goalReached: this.goalReached,
+      lap: this.lap,
+      completedLaps: this.completedLaps,
+      elapsedSec: this.elapsedSec,
+      firstClearTimeSec: this.firstClearTimeSec,
+      currentCheckpointIndex: this.currentCheckpointIndex,
+      lastEnteredPrefecture: this.lastEnteredPrefecture,
+      inFerrySection: this.inFerrySection,
+      collectedMeibutsu: this.collectedMeibutsu.map((m) => ({ ...m })),
+      activeMission: this.activeMission ? { ...this.activeMission } : null,
+      missionClearCount: this.missionClearCount,
+      missionAttemptCount: this.missionAttemptCount,
+      nextMissionId: this._nextMissionId,
+      lastMissionType: this._lastMissionType,
+      legCollisions: this._legCollisions,
+      legStops: this._legStops,
+      legEnteredDanger: this._legEnteredDanger,
+      legCollectedMeibutsu: this._legCollectedMeibutsu,
+      lastLandmarkApproachIndex: this._lastLandmarkApproachIndex,
+      lastFacilityType: this._lastFacilityType,
+      summary: {
+        lap: this.lap,
+        distance: Number(this.distance.toFixed(1)),
+        city: prog?.currentCheckpoint?.city || '鹿児島',
+        prefecture: prog?.currentCheckpoint?.prefecture || '鹿児島県',
+        meibutsuCount: this.collectedMeibutsu.length,
+        totalMeibutsu: this.route?.totalMeibutsuCount || 60,
+      },
+    };
+  }
+
+  /**
+   * 保存済みスナップショットから走行／停車状態を復元する
+   */
+  restoreState(snapshot) {
+    if (
+      !snapshot ||
+      typeof snapshot !== 'object' ||
+      snapshot.version !== 1 ||
+      !Number.isFinite(snapshot.distance) ||
+      !Number.isFinite(snapshot.worldZ) ||
+      !snapshot.gauges ||
+      typeof snapshot.gauges !== 'object'
+    ) {
+      return false;
+    }
+
+    this.reset('driving');
+    const c = this.config;
+    this.distance = Math.max(0, Number(snapshot.distance));
+    this.worldZ = Math.max(0, Number(snapshot.worldZ));
+    this.setPlayerLane(Number(snapshot.playerLane) || 0);
+
+    const maxGaugeSafe = Math.max(1, (c.gaugeMax ?? 100) - 0.1);
+    for (const key of Object.keys(this.gauges)) {
+      const val = Number(snapshot.gauges[key] ?? 0);
+      this.gauges[key] = Number.isFinite(val)
+        ? Math.max(0, Math.min(maxGaugeSafe, val))
+        : 0;
+    }
+
+    this.collisionCount = Math.max(0, Math.floor(Number(snapshot.collisionCount) || 0));
+    this.stopCount = Math.max(0, Math.floor(Number(snapshot.stopCount) || 0));
+    this.goalReached = Boolean(snapshot.goalReached);
+    this.lap = Math.max(1, Math.floor(Number(snapshot.lap) || 1));
+    this.completedLaps = Math.max(0, Math.floor(Number(snapshot.completedLaps) || 0));
+    this.elapsedSec = Math.max(0, Number(snapshot.elapsedSec) || 0);
+    this.firstClearTimeSec =
+      snapshot.firstClearTimeSec !== null &&
+      snapshot.firstClearTimeSec !== undefined &&
+      Number.isFinite(Number(snapshot.firstClearTimeSec))
+        ? Number(snapshot.firstClearTimeSec)
+        : null;
+    this.currentCheckpointIndex = Math.max(
+      0,
+      Math.floor(Number(snapshot.currentCheckpointIndex) || 0)
+    );
+    this.lastEnteredPrefecture = snapshot.lastEnteredPrefecture || null;
+    this.inFerrySection = Boolean(snapshot.inFerrySection);
+
+    this.collectedMeibutsu = [];
+    this._collectedMeibutsuKeys.clear();
+    if (Array.isArray(snapshot.collectedMeibutsu)) {
+      for (const item of snapshot.collectedMeibutsu) {
+        if (!item || item.id === undefined || item.id === null) continue;
+        const copy = { ...item };
+        this.collectedMeibutsu.push(copy);
+        this._collectedMeibutsuKeys.add(copy.id);
+      }
+    }
+
+    this.activeMission = snapshot.activeMission ? { ...snapshot.activeMission } : null;
+    this.missionClearCount = Math.max(
+      0,
+      Math.floor(Number(snapshot.missionClearCount) || 0)
+    );
+    this.missionAttemptCount = Math.max(
+      0,
+      Math.floor(Number(snapshot.missionAttemptCount) || 0)
+    );
+    this._nextMissionId = Math.max(1, Math.floor(Number(snapshot.nextMissionId) || 1));
+    this._lastMissionType = snapshot.lastMissionType || null;
+    this._legCollisions = Math.max(0, Math.floor(Number(snapshot.legCollisions) || 0));
+    this._legStops = Math.max(0, Math.floor(Number(snapshot.legStops) || 0));
+    this._legEnteredDanger = Boolean(snapshot.legEnteredDanger);
+    this._legCollectedMeibutsu = Boolean(snapshot.legCollectedMeibutsu);
+    this._lastLandmarkApproachIndex = Math.max(
+      0,
+      Math.floor(Number(snapshot.lastLandmarkApproachIndex) || 0)
+    );
+    this._lastFacilityType = snapshot.lastFacilityType || null;
+
+    this._events.length = 0;
+    this.scheduledFacilities = [];
+    this._visibleFacilities.length = 0;
+
+    const facSnap = snapshot.stoppedFacility;
+    const facTemplate =
+      facSnap &&
+      c.facilities.find((f) => f.type === facSnap.type);
+
+    if (snapshot.resumeState === 'stopped' && facSnap && facTemplate) {
+      const targetWorldZ = Number.isFinite(Number(snapshot.stopTargetWorldZ))
+        ? Number(snapshot.stopTargetWorldZ)
+        : Number(facSnap.worldZ) || this.playerWorldZ;
+      const facObj = {
+        id: Math.max(1, Math.floor(Number(facSnap.id) || 1)),
+        ...facTemplate,
+        worldZ: Number(facSnap.worldZ) || targetWorldZ,
+        visited: true,
+        missed: false,
+      };
+      this._nextFacilityId = Math.max(2, facObj.id + 1);
+      this.scheduledFacilities.push(facObj);
+      this.stoppedFacility = facObj;
+      this.stopTargetWorldZ = targetWorldZ;
+      if (snapshot.stopPhase === 'exiting') {
+        this.stopPhase = 'exiting';
+        this.stopTimer = 0;
+        this.exitTimer = Math.max(0.1, Number(snapshot.exitTimer) || c.facilityExitSec);
+      } else {
+        // entering 中の中断復帰も建物正面の parked に合わせて安全に再開する
+        this.worldZ = Math.max(this.worldZ, targetWorldZ - c.playerCarZ);
+        this.stopPhase = 'parked';
+        this.stopTimer = Math.max(
+          0.3,
+          Number(snapshot.stopTimer) || c.stopDurationSec
+        );
+        this.exitTimer = 0;
+      }
+      this.state = 'stopped';
+      this.resumeSlowTimer = 0;
+      this._fillFacilityQueue();
+    } else {
+      this.stoppedFacility = null;
+      this.stopPhase = null;
+      this.stopTimer = 0;
+      this.exitTimer = 0;
+      this.stopTargetWorldZ = null;
+      this.state = 'driving';
+      this.resumeSlowTimer = Math.max(0, c.resumeSlowDurationSec ?? 2.0);
+      const nextRel = Math.min(
+        4.5 * c.scrollSpeed + c.facilityStopStartDist,
+        c.facilitySpawnDist - 15
+      );
+      this._scheduleFacilityAt(this.worldZ + c.playerCarZ + nextRel);
+      this._fillFacilityQueue();
+    }
+
+    this.pausedFromState = null;
+    this.pauseReason = null;
+    this.isBraking = false;
+    this._brakeSpeedRatio = 1.0;
     return true;
   }
 
@@ -505,6 +785,9 @@ export class DriveSurvivalGame {
     target.visited = true;
     this.isBraking = false;
     this._brakeSpeedRatio = 1.0;
+    this.pausedFromState = null; // null | 'driving' | 'stopped'
+    this.pauseReason = null; // null | 'manual' | 'auto'
+    this.resumeSlowTimer = 0;
     this.stoppedFacility = target;
     this.lastRecovery = recovered;
     this.stopCount += 1;
@@ -684,6 +967,9 @@ export class DriveSurvivalGame {
     this.lastEnteredPrefecture = p.currentCheckpoint?.prefecture || null;
     this.isBraking = false;
     this._brakeSpeedRatio = 1.0;
+    this.pausedFromState = null; // null | 'driving' | 'stopped'
+    this.pauseReason = null; // null | 'manual' | 'auto'
+    this.resumeSlowTimer = 0;
     if (safeLap === (this.config.brakeUnlockLap ?? 3)) {
       this._events.push({ type: 'brake_unlock', lap: this.lap });
     }
@@ -1012,6 +1298,7 @@ export class DriveSurvivalGame {
   update(dt, deltaWorldZ = null) {
     if (
       this.state === 'title' ||
+      this.state === 'paused' ||
       this.state === 'ending' ||
       this.state === 'gameover'
     ) {
@@ -1023,7 +1310,15 @@ export class DriveSurvivalGame {
     if (this.state !== 'driving' || !this.isBrakeUnlocked) {
       this.isBraking = false;
     }
-    const targetBrakeRatio = this.getBrakeTargetSpeedFactor();
+    const resumeCeiling =
+      this.state === 'driving' ? this.getResumeSpeedCeilingRatio() : 1.0;
+    if (this.state === 'driving' && this.resumeSlowTimer > 0) {
+      this.resumeSlowTimer = Math.max(0, this.resumeSlowTimer - dt);
+    }
+    const targetBrakeRatio = Math.min(
+      resumeCeiling,
+      this.getBrakeTargetSpeedFactor()
+    );
     const baseScroll = Math.max(1, this.config.scrollSpeed || 55);
     if (this._brakeSpeedRatio > targetBrakeRatio) {
       const decelRatio = ((this.config.brakeDecel ?? 68) / baseScroll) * dt;

@@ -107,6 +107,42 @@ function saveMeibutsuKeys(keySet) {
   }
 }
 
+function saveResumeState() {
+  if (isDebugMode) return false;
+  const snapshot = game.serializeState();
+  if (!snapshot) return false;
+  try {
+    localStorage.setItem(CONFIG.storageSaveStateKey, JSON.stringify(snapshot));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function loadResumeState() {
+  if (isDebugMode) return null;
+  try {
+    const raw = localStorage.getItem(CONFIG.storageSaveStateKey);
+    if (!raw) return null;
+    const data = JSON.parse(raw);
+    if (!data || data.version !== 1 || !Number.isFinite(data.distance)) {
+      return null;
+    }
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+function clearResumeState() {
+  if (isDebugMode) return;
+  try {
+    localStorage.removeItem(CONFIG.storageSaveStateKey);
+  } catch {
+    // プライベートモード等では無視
+  }
+}
+
 let bestDistance = loadNumberStorage(CONFIG.storageBestKey, 0);
 let bestCompletedLaps = Math.floor(loadNumberStorage(CONFIG.storageBestLapsKey, 0));
 let bestClearTimeSec = loadNumberStorage(CONFIG.storageBestClearTimeKey, 0);
@@ -279,6 +315,10 @@ const domCache = {
   stopDisabled: null,
   stopReady: null,
   stopText: '',
+  pauseVisible: null,
+  pauseAllowed: null,
+  pauseShown: null,
+  pauseReason: '',
   brakeVisible: null,
   brakeUnlocked: null,
   brakeActive: null,
@@ -302,8 +342,13 @@ const elFacilityRecover = $('facilityRecover');
 const elFacilityCountdown = $('facilityCountdown');
 const elFacilityBar = $('facilityProgressBar');
 const elStopBtn = $('stopBtn');
+const elPauseBtn = $('pauseBtn');
+const elPauseOverlay = $('pauseOverlay');
 const elBrakeBtn = $('brakeBtn');
 const elTitleOverlay = $('titleOverlay');
+const elResumeSavedBtn = $('resumeSavedBtn');
+const elResumeSavedMeta = $('resumeSavedMeta');
+const elStartBtn = $('startBtn');
 const elTitleBestBox = $('titleBestBox');
 const elTitleBestDistance = $('titleBestDistance');
 const elEndingOverlay = $('endingOverlay');
@@ -352,6 +397,9 @@ function renderHUD() {
   let statusClass = 'status-pill';
   if (game.state === 'title') {
     statusText = '待機中';
+  } else if (game.state === 'paused') {
+    statusClass = 'status-pill stopped';
+    statusText = '一時停止';
   } else if (game.state === 'stopped') {
     statusClass = 'status-pill stopped';
     statusText =
@@ -368,6 +416,8 @@ function renderHUD() {
     statusText = 'GAME OVER';
   } else if (game.isBrakeActive) {
     statusText = '減速中';
+  } else if (game.resumeSlowTimer > 0) {
+    statusText = '徐行再開中';
   } else if (scene.blockedByTraffic) {
     statusText = '減速追従中';
   }
@@ -602,6 +652,7 @@ function renderHUD() {
         'hidden',
         bestDistance <= 0 && bestCompletedLaps <= 0
       );
+      syncTitleResumeButton();
     }
   }
 
@@ -655,6 +706,7 @@ function renderHUD() {
   if (game.state === 'gameover') {
     if (!resultRenderedThisRun) {
       resultRenderedThisRun = true;
+      clearResumeState();
       const isNew = game.distance > bestDistance && game.distance > 0;
       if (isNew) {
         bestDistance = game.distance;
@@ -710,7 +762,87 @@ function renderHUD() {
     domCache.gameoverShown = false;
     elGameoverBox.classList.add('hidden');
   }
+  renderPauseButton();
+  renderPauseOverlay();
   renderBrakeButton();
+}
+
+function syncTitleResumeButton() {
+  if (!elResumeSavedBtn || !elStartBtn) return;
+  const saved = loadResumeState();
+  if (saved) {
+    const s = saved.summary || {};
+    const lapLabel = `${s.lap || saved.lap || 1}周目`;
+    const distLabel = `${Number(s.distance ?? saved.distance ?? 0).toFixed(1)}km`;
+    const cityLabel = s.city || '走行中';
+    const mbLabel = `名物${s.meibutsuCount ?? (saved.collectedMeibutsu?.length || 0)}/${s.totalMeibutsu || 60}`;
+    if (elResumeSavedMeta) {
+      elResumeSavedMeta.textContent = `${lapLabel}・${distLabel}・${cityLabel}・${mbLabel}`;
+    }
+    elResumeSavedBtn.classList.remove('hidden');
+    elStartBtn.textContent = '新しく始める';
+  } else {
+    elResumeSavedBtn.classList.add('hidden');
+    elStartBtn.textContent = 'ゲームスタート';
+  }
+}
+
+function renderPauseButton() {
+  if (!elPauseBtn) return;
+  // 走行中・ポーズ中は表示せず、施設停車中のみ表示（GS給油中は無効表示で明示）
+  const visible = game.state === 'stopped';
+  if (domCache.pauseVisible !== visible) {
+    domCache.pauseVisible = visible;
+    elPauseBtn.classList.toggle('hidden', !visible);
+  }
+  const allowed = game.canManualPause;
+  if (domCache.pauseAllowed !== allowed) {
+    domCache.pauseAllowed = allowed;
+    elPauseBtn.disabled = !allowed;
+    elPauseBtn.classList.toggle('locked', !allowed);
+    elPauseBtn.textContent = allowed ? '⏸ ポーズ' : '⏸ GS給油中は不可';
+  }
+}
+
+function renderPauseOverlay() {
+  if (!elPauseOverlay) return;
+  const shown = game.state === 'paused';
+  if (domCache.pauseShown !== shown) {
+    domCache.pauseShown = shown;
+    elPauseOverlay.classList.toggle('hidden', !shown);
+    if (shown) {
+      $('pauseRestartConfirm')?.classList.add('hidden');
+    }
+  }
+  if (!shown) {
+    domCache.pauseReason = '';
+    return;
+  }
+
+  const prog = game.routeProgress;
+  const totalMb = game.route?.totalMeibutsuCount || 60;
+  $('pauseLap').textContent = `${game.lap}周目`;
+  $('pauseDistance').textContent = `${game.distance.toFixed(1)} km`;
+  $('pauseLocation').textContent = prog?.currentCheckpoint?.city || '鹿児島';
+  $('pauseMeibutsu').textContent = `${game.collectedMeibutsu.length} / ${totalMb}`;
+
+  const saveNote = $('pauseSaveNote');
+  if (saveNote) {
+    saveNote.textContent = isDebugMode
+      ? '🛠 DEV MODE中は中断データを保存しません'
+      : '💾 中断データは自動保存済みです';
+  }
+
+  const reasonKey = `${game.pauseReason || 'manual'}|${game.pausedFromState || ''}`;
+  if (domCache.pauseReason !== reasonKey) {
+    domCache.pauseReason = reasonKey;
+    const isAuto = game.pauseReason === 'auto';
+    $('pauseKicker').textContent = isAuto ? '⏸ AUTO PAUSED' : '⏸ PAUSED';
+    $('pauseTitle').textContent = isAuto ? '自動ポーズ中' : '一時停止中';
+    $('pauseSub').textContent = isAuto
+      ? '画面復帰のため一時停止しました（再開ボタンで徐行スタート）'
+      : `${game.stoppedFacility?.short || '施設'} で休憩を一時停止中です`;
+  }
 }
 
 function setStopButton(disabled, ready, text) {
@@ -825,6 +957,9 @@ function startRun() {
   lastChimedFacilityId = null;
   $('collectionModal')?.classList.add('hidden');
   $('routeNotice')?.classList.add('hidden');
+  $('pauseRestartConfirm')?.classList.add('hidden');
+  clearResumeState();
+  syncTitleResumeButton();
   game.start();
   game.setBraking(false);
   scene.reset();
@@ -835,6 +970,78 @@ function startRun() {
     hintTimer = setTimeout(hideHint, 4200);
   }
   renderHUD();
+}
+
+function handleManualPause() {
+  if (game.pause('manual')) {
+    sound.playClick();
+    sound.updateEngine(0, CONFIG.scrollSpeed, 'idle');
+    saveResumeState();
+    renderHUD();
+  }
+}
+
+function handleAutoPause() {
+  if (game.state !== 'driving' && game.state !== 'stopped') return;
+  scene.setHoldSteer(0, game.state);
+  game.setBraking(false);
+  if (game.pause('auto')) {
+    sound.updateEngine(0, CONFIG.scrollSpeed, 'idle');
+    saveResumeState();
+    renderHUD();
+  }
+}
+
+function handleResumeFromPause() {
+  sound.prepareForRun();
+  sound.playClick();
+  if (game.resume()) {
+    scene.prepareResume(game);
+    lastTime = performance.now();
+    renderHUD();
+    if (game.state === 'driving') {
+      showToast('▶ 徐行で走行を再開しました', 1600);
+    }
+  }
+}
+
+function handlePauseToTitle() {
+  sound.playClick();
+  sound.updateEngine(0, CONFIG.scrollSpeed, 'idle');
+  saveResumeState();
+  game.reset('title');
+  scene.reset();
+  syncTitleResumeButton();
+  renderHUD();
+}
+
+function handleResumeFromSaved() {
+  const saved = loadResumeState();
+  if (!saved) {
+    syncTitleResumeButton();
+    return;
+  }
+  if (!game.restoreState(saved)) {
+    clearResumeState();
+    syncTitleResumeButton();
+    showToast('中断データの復元に失敗しました', 2200);
+    return;
+  }
+  for (const item of game.collectedMeibutsu) {
+    if (item?.id) savedMeibutsuKeys.add(item.id);
+  }
+  syncCollectionCounts();
+  sound.prepareForRun();
+  sound.playClick();
+  scene.syncToGameState(game);
+  resultRenderedThisRun = false;
+  endingRenderedThisRun = false;
+  lastChimedFacilityId = game.stoppedFacility?.id || null;
+  $('collectionModal')?.classList.add('hidden');
+  $('routeNotice')?.classList.add('hidden');
+  lastTime = performance.now();
+  renderHUD();
+  showToast('💾 中断データから再開しました', 2200);
 }
 
 function handleContinueEndless() {
@@ -917,7 +1124,15 @@ window.addEventListener('blur', () => {
   game.setBraking(false);
 });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) game.setBraking(false);
+  if (document.hidden) {
+    game.setBraking(false);
+    handleAutoPause();
+  }
+});
+window.addEventListener('pagehide', () => {
+  if (game.canSaveState()) {
+    saveResumeState();
+  }
 });
 
 $('muteBtn').addEventListener('click', () => {
@@ -927,7 +1142,23 @@ $('muteBtn').addEventListener('click', () => {
 });
 
 $('startBtn').addEventListener('click', handleStart);
+elResumeSavedBtn?.addEventListener('click', handleResumeFromSaved);
 elStopBtn.addEventListener('click', handleStop);
+elPauseBtn?.addEventListener('click', handleManualPause);
+$('resumeFromPauseBtn')?.addEventListener('click', handleResumeFromPause);
+$('pauseToTitleBtn')?.addEventListener('click', handlePauseToTitle);
+$('pauseRestartBtn')?.addEventListener('click', () => {
+  sound.playClick();
+  $('pauseRestartConfirm')?.classList.remove('hidden');
+});
+$('confirmRestartNoBtn')?.addEventListener('click', () => {
+  sound.playClick();
+  $('pauseRestartConfirm')?.classList.add('hidden');
+});
+$('confirmRestartYesBtn')?.addEventListener('click', () => {
+  clearResumeState();
+  startRun();
+});
 $('restartBtn').addEventListener('click', handleRestart);
 $('shareXBtn').addEventListener('click', () => sound.playClick());
 $('continueEndlessBtn')?.addEventListener('click', handleContinueEndless);
@@ -947,6 +1178,7 @@ try {
   if (statusEl) {
     statusEl.textContent = `🗺 鹿児島 → 札幌（全${route.totalCheckpoints}地点・${route.goalDisplayKm}km・名物${route.totalMeibutsuCount}種）`;
   }
+  syncTitleResumeButton();
   renderHUD();
 } catch (err) {
   console.error('Failed to initialize JapanRoute:', err);
@@ -984,7 +1216,7 @@ document.addEventListener(
       target instanceof Element &&
       Boolean(
         target.closest(
-          'a, .collection-list, .gameover-card, .title-card-gate, #muteBtn, #stopBtn, #devPanel, #devToggleBtn, #devPinModal'
+          'a, .collection-list, .gameover-card, .title-card-gate, #muteBtn, #stopBtn, #pauseBtn, #pauseOverlay, #devPanel, #devToggleBtn, #devPinModal'
         )
       );
     if (!keepDefaultClick && now - lastTouchEndAt < 350) {
@@ -1003,6 +1235,7 @@ for (const evName of ['gesturestart', 'gesturechange']) {
 window.addEventListener('keydown', (e) => {
   if (elDevPinModal && !elDevPinModal.classList.contains('hidden')) return;
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+  if (game.state === 'paused') return;
   if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
     hideHint();
     if (!e.repeat) {
@@ -1083,6 +1316,7 @@ let debugInitialized = false;
 
 function enableDebugMode() {
   isDebugMode = true;
+  syncTitleResumeButton();
   if (!elDevToggle || !elDevPanel) return;
   elDevToggle.classList.remove('hidden');
   elDevPanel.classList.remove('hidden');
@@ -1214,6 +1448,7 @@ let perfFrames = 0;
 let perfAccumMs = 0;
 let perfLastUpdate = performance.now();
 
+let autoSaveAccumSec = 0;
 let lastTime = performance.now();
 function loop(now) {
   const rawMs = Math.max(0, now - lastTime);
@@ -1228,6 +1463,16 @@ function loop(now) {
   game.setPlayerLane(scene.playerLane);
   game.update(dt, motion.deltaWorldZ);
   processRouteEvents();
+
+  if (game.state === 'driving' || game.state === 'stopped') {
+    autoSaveAccumSec += dt;
+    if (autoSaveAccumSec >= (CONFIG.autoSaveIntervalSec || 5)) {
+      autoSaveAccumSec = 0;
+      saveResumeState();
+    }
+  } else {
+    autoSaveAccumSec = 0;
+  }
 
   if (motion.collided) {
     game.applyCollision();

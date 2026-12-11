@@ -1087,4 +1087,143 @@ test('brake is locked on laps 1-2, unlocks on lap 3+, and slows distance/worldZ 
   assert(game.lap === 1 && game.isBrakeUnlocked === false && game.isBraking === false, 'reset restores lock and clears braking');
 });
 
+test('manual pause only allowed at non-GS facilities, freezes progression, and auto-pause protects resume', () => {
+  const game = new DriveSurvivalGame(CONFIG, () => 0.5, ROUTE_JAPAN_DATA);
+  game.start();
+
+  // Driving: manual pause forbidden, auto pause allowed
+  assert(game.canManualPause === false, 'manual pause disabled while driving');
+  assert(game.pause('manual') === false && game.state === 'driving', 'manual pause rejected while driving');
+
+  // Helper to place a facility in front in the facility lane and stop
+  const stopAtFacilityType = (type) => {
+    const tpl = CONFIG.facilities.find((f) => f.type === type);
+    const fac = {
+      id: 900 + game.scheduledFacilities.length,
+      ...tpl,
+      worldZ: game.playerWorldZ + 20,
+      visited: false,
+      missed: false,
+    };
+    game.scheduledFacilities.unshift(fac);
+    game.setPlayerLane(CONFIG.facilitySide ?? -1);
+    assert(game.tryStop() === true, `stopped at ${type}`);
+    game.completeFacilityEntry();
+  };
+
+  // GS (gas): manual pause forbidden
+  stopAtFacilityType('gas');
+  assert(game.state === 'stopped' && game.canManualPause === false, 'manual pause disabled during GS stop');
+  assert(game.pause('manual') === false && game.state === 'stopped', 'manual pause rejected at GS');
+  game.completeFacilityExit();
+
+  // SA: manual pause allowed and freezes distance/gauges/timers completely
+  stopAtFacilityType('sa');
+  assert(game.state === 'stopped' && game.canManualPause === true, 'manual pause enabled during SA stop');
+  assert(game.pause('manual') === true && game.state === 'paused', 'paused at SA');
+  assert(game.pauseReason === 'manual' && game.pausedFromState === 'stopped', 'pause reason/origin tracked');
+
+  const frozenDist = game.distance;
+  const frozenWorld = game.worldZ;
+  const frozenTimer = game.stopTimer;
+  const frozenElapsed = game.elapsedSec;
+  const frozenToilet = game.gauges.toilet;
+  for (let i = 0; i < 10; i++) {
+    game.update(0.5);
+  }
+  assert(
+    game.distance === frozenDist &&
+      game.worldZ === frozenWorld &&
+      game.stopTimer === frozenTimer &&
+      game.elapsedSec === frozenElapsed &&
+      game.gauges.toilet === frozenToilet,
+    'paused update does not advance distance, worldZ, timers, or gauges'
+  );
+
+  assert(game.resume() === true && game.state === 'stopped', 'resumes back to stopped');
+  game.completeFacilityExit();
+  assert(game.state === 'driving', 'returned to driving after exit');
+
+  // Auto-pause while driving + safe slow resume
+  assert(game.pause('auto') === true && game.state === 'paused', 'auto pause allowed while driving');
+  assert(game.pauseReason === 'auto' && game.pausedFromState === 'driving', 'auto pause reason tracked');
+  assert(game.resume() === true && game.state === 'driving', 'resumes to driving');
+  assertClose(
+    game.resumeSlowTimer,
+    CONFIG.resumeSlowDurationSec,
+    1e-6,
+    'driving resume grants slow-speed protection timer'
+  );
+  assert(
+    game.getResumeSpeedCeilingRatio() < 0.6,
+    'initial resume ceiling is slowed below normal speed'
+  );
+});
+
+test('serializeState and restoreState round-trip driving, facility-paused, stats, meibutsu, and reject corrupt data', () => {
+  const src = new DriveSurvivalGame(CONFIG, () => 0.5, ROUTE_JAPAN_DATA);
+  src.start();
+  src.distance = 62.5;
+  src.worldZ = 6250;
+  src.lap = 2;
+  src.completedLaps = 1;
+  src.goalReached = true;
+  src.collisionCount = 3;
+  src.stopCount = 4;
+  src.missionClearCount = 2;
+  src.gauges = { toilet: 48, hunger: 31, sleepy: 22, fuel: 55 };
+  src.collectedMeibutsu.push({
+    id: '4:0',
+    order: 4,
+    variantIndex: 0,
+    lap: 1,
+    city: '広島',
+    prefecture: '広島県',
+    landmark: '原爆ドーム',
+    meibutsu: 'もみじ饅頭',
+  });
+  src._collectedMeibutsuKeys.add('4:0');
+
+  // 1) Auto-paused while driving -> serialize -> JSON roundtrip -> restore
+  assert(src.pause('auto') === true, 'auto pause before save');
+  const drivingSnapshot = JSON.parse(JSON.stringify(src.serializeState()));
+  assert(drivingSnapshot.summary.lap === 2 && drivingSnapshot.summary.distance === 62.5, 'summary fields present');
+
+  const restoredDrive = new DriveSurvivalGame(CONFIG, () => 0.5, ROUTE_JAPAN_DATA);
+  assert(restoredDrive.restoreState(drivingSnapshot) === true, 'restore driving state succeeds');
+  assert(restoredDrive.state === 'driving', 'restored into driving state');
+  assertClose(restoredDrive.distance, 62.5, 1e-6, 'distance restored');
+  assert(restoredDrive.lap === 2 && restoredDrive.completedLaps === 1, 'lap state restored');
+  assert(restoredDrive.collisionCount === 3 && restoredDrive.stopCount === 4, 'stats restored');
+  assert(restoredDrive.missionClearCount === 2, 'mission count restored');
+  assertClose(restoredDrive.gauges.fuel, 55, 1e-6, 'gauges restored');
+  assert(restoredDrive.collectedMeibutsu.length === 1 && restoredDrive._collectedMeibutsuKeys.has('4:0'), 'meibutsu restored');
+  assert(restoredDrive.resumeSlowTimer > 0, 'restored driving run starts with slow protection');
+
+  // 2) Manual pause during SA stop -> serialize -> restore into parked stopped state
+  const sa = CONFIG.facilities.find((f) => f.type === 'sa');
+  src.resume();
+  src.scheduledFacilities.unshift({
+    id: 77,
+    ...sa,
+    worldZ: src.playerWorldZ + 10,
+    visited: false,
+    missed: false,
+  });
+  src.setPlayerLane(CONFIG.facilitySide ?? -1);
+  assert(src.tryStop() === true, 'enter SA');
+  assert(src.pause('manual') === true, 'manual pause while entering/parked at SA');
+  const facSnapshot = JSON.parse(JSON.stringify(src.serializeState()));
+
+  const restoredFac = new DriveSurvivalGame(CONFIG, () => 0.5, ROUTE_JAPAN_DATA);
+  assert(restoredFac.restoreState(facSnapshot) === true, 'restore facility stop succeeds');
+  assert(restoredFac.state === 'stopped' && restoredFac.stopPhase === 'parked', 'restored cleanly parked at facility');
+  assert(restoredFac.stoppedFacility?.type === 'sa', 'restored facility type matches SA');
+  assert(restoredFac.canManualPause === true, 'canManualPause still works after restore');
+
+  // 3) Invalid snapshots rejected cleanly
+  assert(restoredFac.restoreState(null) === false, 'null snapshot rejected');
+  assert(restoredFac.restoreState({ version: 99, distance: 10, worldZ: 10, gauges: {} }) === false, 'bad version rejected');
+});
+
 print(`All ${passed} tests passed!`);

@@ -203,6 +203,15 @@ export const CONFIG = {
   storageBestClearTimeKey: 'gaman_drive_best_clear_sec_v1',
   storageMuteKey: 'gaman_drive_muted_v1',
   storageMeibutsuKey: 'gaman_drive_meibutsu_v1',
+  storageSaveStateKey: 'gaman_drive_resume_state_v1', // 中断データ専用キー（既存記録と分離）
+
+  // --- ポーズ・自動ポーズ・再開設定 ---
+  // GS（ガソリンスタンド）は給油が短時間で休憩扱いではないため手動ポーズ対象外とする
+  pauseExcludedFacilityTypes: ['gas'],
+  resumeSlowDurationSec: 2.0, // 再開直後の徐行保護時間（秒）
+  resumeStartSpeedFactor: 0.45, // 再開直後の開始速度倍率
+  resumeClearTrafficAhead: 80, // 再開時に自車前方この距離(m)以内の他車をクリア
+  autoSaveIntervalSec: 5.0, // 走行・停車中の定期自動保存間隔（秒）
 
   // --- 開発者モード設定 ---
   // ?debug=1 のPIN認証用（仮値：公開時は任意の値へ変更してください。静的サイトのため抑止目的）

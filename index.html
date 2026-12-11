@@ -69,6 +69,7 @@
       <div class="route-notice hidden" id="routeNotice"></div>
       <div class="toast hidden" id="feedbackToast"></div>
       <div class="perf-badge hidden" id="perfBadge"></div>
+      <button id="pauseBtn" type="button" class="pause-btn hidden" aria-label="一時停止">⏸ ポーズ</button>
       <button id="brakeBtn" type="button" class="brake-btn hidden" aria-label="減速（3周目から押している間ブレーキ）">🔒 減速(3周〜)</button>
 
       <!-- 開発者デバッグモード (?debug=1 時のみ表示) -->
@@ -117,6 +118,50 @@
       <!-- 初期操作ヒント（ゲーム開始後に表示） -->
       <div class="tap-hint hidden" id="tapHint">画面左右タップ または ◀ ▶ で車線変更</div>
 
+      <!-- ポーズ画面オーバーレイ（GS以外の施設停車ポーズ／自動ポーズ） -->
+      <div class="pause-overlay hidden" id="pauseOverlay" role="dialog" aria-modal="true" aria-label="一時停止メニュー">
+        <div class="pause-card">
+          <div class="pause-kicker" id="pauseKicker">⏸ PAUSED</div>
+          <h3 class="pause-title" id="pauseTitle">一時停止中</h3>
+          <p class="pause-sub" id="pauseSub">準備ができたら再開してください</p>
+
+          <div class="pause-stats">
+            <div class="pause-stat-cell">
+              <span>周回</span>
+              <strong id="pauseLap">1周目</strong>
+            </div>
+            <div class="pause-stat-cell">
+              <span>走行距離</span>
+              <strong id="pauseDistance">0.0 km</strong>
+            </div>
+            <div class="pause-stat-cell">
+              <span>到達地点</span>
+              <strong id="pauseLocation">鹿児島</strong>
+            </div>
+            <div class="pause-stat-cell">
+              <span>名物収集</span>
+              <strong id="pauseMeibutsu">0 / 60</strong>
+            </div>
+          </div>
+
+          <div class="pause-save-note" id="pauseSaveNote">💾 中断データは自動保存済みです</div>
+
+          <div class="pause-actions">
+            <button id="resumeFromPauseBtn" type="button" class="pause-resume-btn">▶ 再開する</button>
+            <button id="pauseToTitleBtn" type="button" class="pause-title-btn">🏠 タイトルへ戻る（中断データは保存）</button>
+            <button id="pauseRestartBtn" type="button" class="pause-restart-btn">🔄 最初からやり直す</button>
+          </div>
+
+          <div class="pause-confirm hidden" id="pauseRestartConfirm">
+            <p class="pause-confirm-text">中断データを消去して最初からやり直しますか？</p>
+            <div class="pause-confirm-actions">
+              <button id="confirmRestartYesBtn" type="button" class="pause-confirm-yes">はい、最初から</button>
+              <button id="confirmRestartNoBtn" type="button" class="pause-confirm-no">キャンセル</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- タイトル画面ゲート -->
       <div class="title-overlay" id="titleOverlay" role="dialog" aria-modal="true">
         <div class="title-card-gate">
@@ -130,6 +175,10 @@
           <div class="title-best hidden" id="titleBestBox">
             BEST RECORD <strong id="titleBestDistance">0.0</strong> km<span id="titleBestLaps"></span>
           </div>
+          <button id="resumeSavedBtn" type="button" class="resume-saved-btn hidden">
+            <span class="resume-saved-main">▶ 続きから再開</span>
+            <span class="resume-saved-meta" id="resumeSavedMeta"></span>
+          </button>
           <button id="startBtn" type="button" class="start-btn">ゲームスタート</button>
           <button id="openCollectionTitleBtn" type="button" class="collection-link-btn">
             📖 名物図鑑（<span id="collectionTitleCount">0</span>/<span id="collectionTitleTotal">60</span>）
